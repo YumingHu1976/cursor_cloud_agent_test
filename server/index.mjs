@@ -1,6 +1,8 @@
 import express from 'express'
 import dotenv from 'dotenv'
 import OpenAI from 'openai'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createMiningStorage } from './miningStorage.mjs'
 import {
   loadOpenClawConfig,
@@ -16,6 +18,10 @@ dotenv.config({ path: '.env.local', override: false })
 
 const app = express()
 app.use(express.json({ limit: '1mb' }))
+
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
+const DIST_DIR = path.resolve(__dirname, '..', 'dist')
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true })
@@ -279,9 +285,16 @@ app.post('/api/mining/openclaw/callback', async (req, res) => {
   }
 })
 
-app.listen(port, '127.0.0.1', () => {
+// 静态托管 dist（与 /api 同源），用于生产/服务器“先跑起来”
+app.use(express.static(DIST_DIR))
+// Express 5 (path-to-regexp) does not accept '*' string pattern; use regex for SPA fallback
+app.get(/.*/, (_req, res) => {
+  res.sendFile(path.join(DIST_DIR, 'index.html'))
+})
+
+app.listen(port, '0.0.0.0', () => {
   // eslint-disable-next-line no-console
-  console.log(`[storyforge] proxy server listening on http://127.0.0.1:${port}`)
+  console.log(`[storyforge] server listening on http://0.0.0.0:${port}`)
   // eslint-disable-next-line no-console
   console.log(`[storyforge] mining store path: ${miningStore.filePath}`)
 })
