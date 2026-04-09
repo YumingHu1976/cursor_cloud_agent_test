@@ -1,0 +1,33 @@
+export function buildAgentProfileParseTaskPrompt(args: { source_prompt_text: string }): string {
+  return [
+    '## 任务',
+    '把下方原始角色 prompt 解析为 AgentProfile 预填字段。',
+    '',
+    '## 原始角色 prompt（source_prompt_text）',
+    args.source_prompt_text || '（空）',
+    '',
+    '## 输出协议（必须严格遵守）',
+    '你必须只输出一个 JSON 对象，不要 Markdown，不要前后说明文字。结构必须为：',
+    '{',
+    '  "name": "string",',
+    '  "category": "string",',
+    '  "description": "string",',
+    '  "role_definition": "string",',
+    '  "authority_source": "string",',
+    '  "core_skills": ["string"],',
+    '  "style_features": ["string"],',
+    '  "boundaries": ["string"],',
+    '  "forbidden_items": ["string"],',
+    '  "output_requirements": "string"',
+    '}',
+    '',
+    '补充约束：',
+    '- 不要输出 source_prompt_text 字段。',
+    '- 不要重复粘贴原始输入全文（尤其不要把整段原始 prompt 塞进任何字段）。',
+    '- 只输出提炼后的结构化字段内容，必要时可用简短摘要表达。',
+    '- 所有字段必须存在（即使为空字符串/空数组）。',
+    '- core_skills/style_features/boundaries/forbidden_items 为空时输出 []。',
+    '- 如果原始 prompt 没有明确 category，可留空字符串。',
+  ].join('\n')
+}
+

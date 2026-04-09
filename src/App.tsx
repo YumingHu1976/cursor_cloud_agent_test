@@ -1,0 +1,194 @@
+import { useMemo, useState } from 'react'
+import { ForgeWorkbench } from './pages/ForgeWorkbench'
+import { TopNav, type TopNavItemId } from './components/TopNav'
+import { AgentProfilesPage } from './pages/AgentProfilesPage'
+import { PromptTemplatesPage } from './pages/PromptTemplatesPage'
+import { ForgeRulesPage } from './pages/ForgeRulesPage'
+import { DecomposerPage } from './pages/DecomposerPage'
+import { LlmPlaygroundPage } from './pages/LlmPlaygroundPage'
+import { PromptArchivesPage } from './pages/PromptArchivesPage'
+import { PromptArchiveDetailPage } from './pages/PromptArchiveDetailPage'
+import { DimensionRefinementPage } from './pages/DimensionRefinementPage'
+import { MiningTasksPage } from './pages/MiningTasksPage'
+
+type PromptArchiveNav = { mode: 'list' } | { mode: 'detail'; id: string }
+
+export default function App() {
+  const navItems = useMemo(
+    () => [
+      {
+        id: 'forge' as const,
+        label: 'Prompt 锻造台',
+        description: '身份模板 × 结构模板 × 规则经验 × 变换 → Prompt 预览',
+      },
+      {
+        id: 'agentProfiles' as const,
+        label: '身份模板库',
+        description: 'AgentProfile：谁在写、凭什么写、如何写',
+      },
+      {
+        id: 'promptTemplates' as const,
+        label: 'Prompt 模板库',
+        description: 'PromptTemplate：结构块装配，而非整段大文本',
+      },
+      {
+        id: 'forgeRules' as const,
+        label: '规则/经验库',
+        description: 'ForgeRule / distilledRules：可开关、可注入、可沉淀',
+      },
+      {
+        id: 'mining' as const,
+        label: '挖矿任务',
+        description: '本地任务 → OpenClaw 执行 → callback 回推 → 状态与结果展示',
+      },
+      {
+        id: 'promptArchives' as const,
+        label: 'Prompt 档案库',
+        description: '原始 Prompt 本地归档、结构拆解、进入单维提炼',
+      },
+      {
+        id: 'dimensionRefinement' as const,
+        label: '单维提炼台',
+        description: '多档案 × 固定维度 → 百炼提炼 → 结果归档',
+      },
+      {
+        id: 'llmPlayground' as const,
+        label: 'LLM 测试台',
+        description: '百炼接入骨架 + 最小联通测试',
+      },
+      {
+        id: 'decomposer' as const,
+        label: '内容拆解器',
+        description: '把内容拆成可编辑结构（DecompositionResult）',
+      },
+      {
+        id: 'legacy' as const,
+        label: '旧链路（保留）',
+        description: 'Script / Storyboard / Eval 暂时保留，但不作为主轴',
+      },
+      {
+        id: 'about' as const,
+        label: '定位',
+        description: '为什么 StoryForge 的核心是“锻造与沉淀”',
+      },
+    ],
+    [],
+  )
+
+  const [active, setActive] = useState<TopNavItemId>('forge')
+  const [promptArchiveNav, setPromptArchiveNav] = useState<PromptArchiveNav>({
+    mode: 'list',
+  })
+
+  const goNav = (id: TopNavItemId) => {
+    setActive(id)
+    if (id === 'promptArchives') setPromptArchiveNav({ mode: 'list' })
+  }
+
+  return (
+    <div className="min-h-full">
+      <TopNav items={navItems} active={active} onChange={goNav} />
+
+      <main
+        className={[
+          'mx-auto w-full py-8',
+          // 仅对 mining 页面放宽：控制影响面
+          active === 'mining' ? 'max-w-screen-2xl px-4' : 'max-w-6xl px-6',
+        ].join(' ')}
+      >
+        {active === 'forge' && (
+          <ForgeWorkbench
+            onOpenAgentProfiles={() => setActive('agentProfiles')}
+            onOpenPromptTemplates={() => setActive('promptTemplates')}
+            onOpenForgeRules={() => setActive('forgeRules')}
+            onOpenDecomposer={() => setActive('decomposer')}
+            onOpenLlmPlayground={() => setActive('llmPlayground')}
+            onOpenPromptArchives={() => goNav('promptArchives')}
+            onOpenDimensionRefinement={() => goNav('dimensionRefinement')}
+          />
+        )}
+        {active === 'agentProfiles' && (
+          <AgentProfilesPage onBackToForge={() => setActive('forge')} />
+        )}
+        {active === 'promptTemplates' && (
+          <PromptTemplatesPage onBackToForge={() => setActive('forge')} />
+        )}
+        {active === 'forgeRules' && (
+          <ForgeRulesPage onBackToForge={() => setActive('forge')} />
+        )}
+        {active === 'mining' && (
+          <MiningTasksPage onBackToForge={() => setActive('forge')} />
+        )}
+        {active === 'promptArchives' && promptArchiveNav.mode === 'list' && (
+          <PromptArchivesPage
+            onBackToForge={() => setActive('forge')}
+            onOpenDetail={(id) => setPromptArchiveNav({ mode: 'detail', id })}
+            onOpenRefinement={() => setActive('dimensionRefinement')}
+          />
+        )}
+        {active === 'promptArchives' && promptArchiveNav.mode === 'detail' && (
+          <PromptArchiveDetailPage
+            archiveId={promptArchiveNav.id}
+            onBack={() => setPromptArchiveNav({ mode: 'list' })}
+            onBackToForge={() => {
+              setPromptArchiveNav({ mode: 'list' })
+              setActive('forge')
+            }}
+            onOpenRefinement={() => setActive('dimensionRefinement')}
+          />
+        )}
+        {active === 'dimensionRefinement' && (
+          <DimensionRefinementPage
+            onBackToForge={() => setActive('forge')}
+            onOpenArchives={() => goNav('promptArchives')}
+          />
+        )}
+        {active === 'decomposer' && (
+          <DecomposerPage onBackToForge={() => setActive('forge')} />
+        )}
+        {active === 'llmPlayground' && (
+          <LlmPlaygroundPage onBackToForge={() => setActive('forge')} />
+        )}
+        {active === 'legacy' && (
+          <section className="rounded-xl border border-white/10 bg-white/5 p-6">
+            <h2 className="text-lg font-semibold">旧链路（暂时保留）</h2>
+            <p className="mt-2 text-sm text-white/70">
+              本阶段先把产品主轴切换到“Prompt 锻造与经验沉淀”。旧的 Script /
+              Storyboard / Eval 生成链路可以继续存在，但不会再作为首页/主入口中心。
+            </p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              <LegacyCard title="Script" hint="后续挂载：创作层执行环节" />
+              <LegacyCard title="Storyboard" hint="后续挂载：生产层执行环节" />
+              <LegacyCard title="Eval" hint="后续挂载：质量评价与回注" />
+            </div>
+          </section>
+        )}
+        {active === 'about' && (
+          <section className="rounded-xl border border-white/10 bg-white/5 p-6">
+            <h2 className="text-lg font-semibold">产品定位：Prompt 锻造与经验沉淀</h2>
+            <p className="mt-2 text-sm text-white/70">
+              StoryForge 的核心资产不是某一次生成的故事文本，而是可复用的
+              <span className="text-white">智能体身份模板</span>、可拆解的
+              <span className="text-white">Prompt 结构</span>、可沉淀的
+              <span className="text-white">规则/经验</span>，以及支持
+              <span className="text-white">变换/反转</span>的装配机制。
+            </p>
+            <p className="mt-3 text-sm text-white/70">
+              因此首页优先呈现“锻造台”，把后续内容生成作为可挂载的执行环节。
+            </p>
+          </section>
+        )}
+      </main>
+    </div>
+  )
+}
+
+function LegacyCard(props: { title: string; hint: string }) {
+  return (
+    <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+      <div className="text-sm font-semibold">{props.title}</div>
+      <div className="mt-1 text-xs text-white/60">{props.hint}</div>
+    </div>
+  )
+}
+
