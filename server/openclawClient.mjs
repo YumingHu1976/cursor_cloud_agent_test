@@ -14,26 +14,37 @@ function safeJson(x) {
   }
 }
 
+function normalizeInboundPath(p) {
+  const raw = String(p || '').trim()
+  if (!raw) return ''
+  const noLeading = raw.replace(/^\/+/, '')
+  return `/${noLeading}`
+}
+
 export function loadOpenClawConfig(env) {
   const baseUrl = String(env.OPENCLAW_BASE_URL || '').trim()
-  const hookToken = String(env.OPENCLAW_HOOK_TOKEN || '').trim()
   const agentId = String(env.OPENCLAW_AGENT_ID || '').trim()
+  const clientId = String(env.OPENCLAW_CLIENT_ID || '').trim()
+  const clientSecret = String(env.OPENCLAW_CLIENT_SECRET || '').trim()
+  const inboundPath = normalizeInboundPath(env.OPENCLAW_INBOUND_PATH || '')
   const callbackSecret = String(env.OPENCLAW_CALLBACK_SECRET || '').trim()
-  const callbackBaseUrl = String(env.CALLBACK_BASE_URL || env.APP_BASE_URL || '').trim()
+  const callbackBaseUrl = String(env.CALLBACK_BASE_URL || '').trim()
 
   return {
     baseUrl: baseUrl ? stripTrailingSlash(baseUrl) : '',
-    hookToken,
     agentId,
+    clientId,
+    clientSecret,
+    inboundPath,
     callbackSecret,
     callbackBaseUrl: callbackBaseUrl ? stripTrailingSlash(callbackBaseUrl) : '',
   }
 }
 
 export function resolveCallbackUrl(cfg, serverPort) {
-  const base =
-    cfg.callbackBaseUrl ||
-    `http://127.0.0.1:${Number(serverPort || 8787)}` // 本地默认
+  // 不再 fallback 到 127.0.0.1；若未配置则返回空串（callback 模式可选/预留）
+  const base = String(cfg?.callbackBaseUrl || '').trim()
+  if (!base) return ''
   return `${stripTrailingSlash(base)}/api/mining/openclaw/callback`
 }
 
@@ -53,10 +64,28 @@ export async function triggerMiningRun(deps) {
       error: { code: 'missing_openclaw_base_url', message: '未配置 OPENCLAW_BASE_URL。' },
     }
   }
-  if (!cfg.hookToken) {
+  if (!cfg.clientId) {
     return {
       ok: false,
-      error: { code: 'missing_openclaw_hook_token', message: '未配置 OPENCLAW_HOOK_TOKEN。' },
+      error: { code: 'missing_openclaw_client_id', message: '未配置 OPENCLAW_CLIENT_ID。' },
+    }
+  }
+  if (!cfg.clientSecret) {
+    return {
+      ok: false,
+      error: {
+        code: 'missing_openclaw_client_secret',
+        message: '未配置 OPENCLAW_CLIENT_SECRET。',
+      },
+    }
+  }
+  if (!cfg.inboundPath) {
+    return {
+      ok: false,
+      error: {
+        code: 'missing_openclaw_inbound_path',
+        message: '未配置 OPENCLAW_INBOUND_PATH。',
+      },
     }
   }
   if (!cfg.agentId) {
@@ -66,26 +95,35 @@ export async function triggerMiningRun(deps) {
     }
   }
 
-  // 待核实：OpenClaw Gateway hooks 的真实路径与鉴权方式。
-  // 这里先用一个“可替换”的默认路径，并把 hookToken 放到 Authorization Bearer。
-  const url = `${cfg.baseUrl}/gateway/hooks/${encodeURIComponent(cfg.hookToken)}`
+  // integration-hub inbound
+  const url = `${cfg.baseUrl}${cfg.inboundPath}`
 
-  const requestPayload = {
-    // 待核实字段名：agentId 是否为 agent_id / agent / id 等
-    agentId: cfg.agentId,
-    callbackUrl,
-    // 关键：本地侧生成的关联 id 必须带出去
+  // OPENCLAW_AGENT_ID 只做最小承载：写入 prompt 文本，不假设上游识别独立 agent 字段
+  const promptLines = [
+    `agent=${cfg.agentId}`,
+    `topic: ${String(task.topic || '').trim()}`,
+    `goal: ${String(task.goal || '').trim()}`,
+    `sourceScope: ${String(task.sourceScope || '').trim()}`,
+    `outputTemplate: ${String(task.outputTemplate || '').trim()}`,
+  ]
+  const prompt = promptLines.filter((x) => x.trim()).join('\n')
+
+  const textObj = {
     taskId: task.id,
     executionId: execution.id,
-    // 任务内容（作为挖矿输入的一部分；字段名待核实）
-    input: {
-      topic: task.topic,
-      goal: task.goal,
-      sourceScope: task.sourceScope,
-      frequency: task.frequency,
-      outputTemplate: task.outputTemplate,
-    },
-    pushedAt: nowIso(),
+    prompt,
+  }
+  if (String(callbackUrl || '').trim()) {
+    textObj.callbackUrl = String(callbackUrl).trim()
+  }
+
+  const requestPayload = {
+    source_app: 'story-forge-lab',
+    scene: 'mining-task',
+    session_id: execution.id,
+    user_id: 'story-forge-lab',
+    message_type: 'task_request',
+    text: JSON.stringify(textObj),
   }
 
   try {
@@ -93,7 +131,8 @@ export async function triggerMiningRun(deps) {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        authorization: `Bearer ${cfg.hookToken}`,
+        'x-client-id': cfg.clientId,
+        'x-client-secret': cfg.clientSecret,
       },
       body: JSON.stringify(requestPayload),
     })
