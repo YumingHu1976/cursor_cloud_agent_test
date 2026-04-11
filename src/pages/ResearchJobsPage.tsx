@@ -82,10 +82,11 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
     try {
       const r = await listJobs()
       if (!r.ok) {
-        setErr(`${r.error.code}: ${r.error.message}`)
+        setErr(`刷新任务列表失败：${r.error.code}: ${r.error.message}`)
         setItems([])
         return
       }
+      setErr('')
       setItems(r.data.items || [])
       const first = r.data.items?.[0]?.id || ''
       setSelectedId((cur) => cur || first)
@@ -98,7 +99,8 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
     setErr('')
     setNote('')
     const r = await cronStatus()
-    if (!r.ok) return setErr(`${r.error.code}: ${r.error.message}`)
+    if (!r.ok) return setErr(`Cron 状态失败：${r.error.code}: ${r.error.message}`)
+    setErr('')
     const d = r.data as Record<string, unknown> | null
     const line =
       d && typeof d.preview === 'string'
@@ -117,9 +119,11 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
     try {
       const r = await listRuns(jobId, 10)
       if (!r.ok) {
-        setRunsNote(`${r.error.code}: ${r.error.message}`)
+        setErr(`刷新 runs 失败：${r.error.code}: ${r.error.message}`)
+        setRunsNote('')
         return
       }
+      setErr('')
       const raw = (r.data as { runs?: unknown[] })?.runs
       const arr = Array.isArray(raw) ? raw : []
       setRuns(arr.map((row) => mapAdminRunRow(row)))
@@ -141,7 +145,7 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
     setErr('')
     setNote('')
     const r = await createJob({ name, scheduleType, scheduleValue, timezone })
-    if (!r.ok) return setErr(`${r.error.code}: ${r.error.message}`)
+    if (!r.ok) return setErr(`创建任务失败：${r.error.code}: ${r.error.message}`)
     setNote(r.data.note || '已创建。')
     setCreateOpen(false)
     await refresh()
@@ -150,7 +154,7 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
   async function onToggleEnabled(job: ResearchJob) {
     setErr('')
     const r = await patchJob(job.id, { enabled: !job.enabled })
-    if (!r.ok) return setErr(`${r.error.code}: ${r.error.message}`)
+    if (!r.ok) return setErr(`更新任务失败：${r.error.code}: ${r.error.message}`)
     await refresh()
   }
 
@@ -158,8 +162,13 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
     setErr('')
     setNote('')
     const r = await runJob(job.id)
-    if (!r.ok) return setErr(`${r.error.code}: ${r.error.message}`)
+    if (!r.ok) return setErr(`手动运行失败：${r.error.code}: ${r.error.message}`)
     const triggered = Boolean(r.data.triggered)
+    const accepted = Boolean(r.data.accepted)
+    const upstreamOk = Boolean(r.data.upstreamOk)
+    if (triggered || accepted || upstreamOk) {
+      setErr('')
+    }
     if (triggered) {
       setNote('已触发（运行已受理）。约 1.5 秒后自动刷新 runs…')
     } else {
@@ -175,7 +184,7 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
     setErr('')
     setNote('')
     const r = await deleteJob(job.id)
-    if (!r.ok) return setErr(`${r.error.code}: ${r.error.message}`)
+    if (!r.ok) return setErr(`删除任务失败：${r.error.code}: ${r.error.message}`)
     setNote('已删除。')
     setSelectedId('')
     await refresh()
