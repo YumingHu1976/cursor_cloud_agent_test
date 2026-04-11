@@ -1,0 +1,193 @@
+import {
+  createJob,
+  deleteJob,
+  getCronStatus,
+  listJobs,
+  listRuns,
+  loadOpenClawAdminConfig,
+  runJob,
+  updateJob,
+} from './openclawAdminClient.mjs'
+
+function ok(res, data) {
+  return res.json({ ok: true, data })
+}
+
+function bad(res, status, code, message, details) {
+  return res.status(status).json({
+    ok: false,
+    error: {
+      code,
+      message,
+      ...(details !== undefined ? { details } : {}),
+    },
+  })
+}
+
+function normalizeScheduleType(x) {
+  const s = String(x || '').trim()
+  return s === 'every' ? 'every' : s === 'at' ? 'at' : 'cron'
+}
+
+export function registerResearchRoutes(app) {
+  const adminCfg = loadOpenClawAdminConfig(process.env)
+
+  app.get('/api/research/jobs', async (req, res) => {
+    try {
+      const r = await listJobs(adminCfg)
+      if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
+      const items = Array.isArray(r.data?.items) ? r.data.items : []
+      const mapped = items.map((j) => ({
+        id: String(j.id || j.jobId || '').trim(),
+        name: String(j.name || '').trim(),
+        enabled: Boolean(j.enabled ?? true),
+        scheduleType: normalizeScheduleType(j.scheduleType || j?.schedule?.type),
+        scheduleValue: String(j.scheduleValue || j?.schedule?.value || '').trim(),
+        timezone: String(j.timezone || j.tz || 'Asia/Shanghai').trim(),
+        openclawJobId: String(j.id || j.jobId || '').trim(),
+        presetKey: String(j.preset || j.presetKey || 'ai_strategy_research_hourly').trim(),
+        lastRunId: String(j.lastRunId || '').trim(),
+        lastRunAt: j.lastRunAt || null,
+        lastRunStatus: String(j.lastRunStatus || '').trim(),
+        lastSummary: String(j.lastSummary || '').trim(),
+        createdAt: String(j.createdAt || '').trim() || '',
+        updatedAt: String(j.updatedAt || '').trim() || '',
+      }))
+      return ok(res, {
+        items: mapped,
+        total: Number(r.data?.total ?? mapped.length),
+        offset: Number(r.data?.offset ?? 0),
+        limit: Number(r.data?.limit ?? mapped.length),
+        hasMore: Boolean(r.data?.hasMore ?? false),
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_list_error', msg)
+    }
+  })
+
+  app.get('/api/research/cron/status', async (_req, res) => {
+    try {
+      const r = await getCronStatus(adminCfg)
+      if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
+      return ok(res, r.data ?? {})
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_status_error', msg)
+    }
+  })
+
+  app.post('/api/research/jobs', async (req, res) => {
+    try {
+      const body = req.body || {}
+      const preset = String(body.preset || body.presetKey || 'ai_strategy_research_hourly').trim()
+      const name = String(body.name || '').trim()
+      const scheduleType = normalizeScheduleType(body.scheduleType)
+      const scheduleValue = String(body.scheduleValue || '').trim()
+      const timezone = String(body.timezone || '').trim() || 'Asia/Shanghai'
+
+      if (preset !== 'ai_strategy_research_hourly') {
+        return bad(res, 400, 'invalid_preset', '本版本只支持 preset=ai_strategy_research_hourly。')
+      }
+      if (!name) return bad(res, 400, 'invalid_job', 'name 不能为空。')
+      if (!scheduleValue) return bad(res, 400, 'invalid_job', 'scheduleValue 不能为空。')
+
+      const r = await createJob(adminCfg, {
+        preset,
+        name,
+        scheduleType,
+        scheduleValue,
+        timezone,
+      })
+      if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
+      const jobId = String(r.data?.jobId || r.data?.id || '').trim()
+      return ok(res, {
+        job: {
+          id: jobId,
+          name: String(r.data?.name || name).trim(),
+          enabled: true,
+          scheduleType,
+          scheduleValue,
+          timezone,
+          openclawJobId: jobId,
+          presetKey: preset,
+          lastRunId: '',
+          lastRunAt: null,
+          lastRunStatus: '',
+          lastSummary: '',
+          createdAt: '',
+          updatedAt: '',
+        },
+        upstream: r.data,
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_create_error', msg)
+    }
+  })
+
+  app.patch('/api/research/jobs/:id', async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim()
+      const patch = req.body || {}
+
+      const enabled = patch.enabled === true || patch.enabled === false ? Boolean(patch.enabled) : undefined
+      const scheduleType = patch.scheduleType !== undefined ? normalizeScheduleType(patch.scheduleType) : undefined
+      const scheduleValue = typeof patch.scheduleValue === 'string' ? String(patch.scheduleValue).trim() : undefined
+      const name = typeof patch.name === 'string' ? String(patch.name).trim() : undefined
+      const timezone = typeof patch.timezone === 'string' ? String(patch.timezone).trim() : undefined
+
+      const r = await updateJob(adminCfg, id, {
+        ...(enabled !== undefined ? { enabled } : {}),
+        ...(name ? { name } : {}),
+        ...(scheduleType ? { scheduleType } : {}),
+        ...(scheduleValue ? { scheduleValue } : {}),
+        ...(timezone ? { timezone } : {}),
+      })
+      if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
+      return ok(res, { upstream: r.data })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_patch_error', msg)
+    }
+  })
+
+  app.post('/api/research/jobs/:id/run', async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim()
+      const r = await runJob(adminCfg, id)
+      if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
+      return ok(res, { upstream: r.data })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_run_error', msg)
+    }
+  })
+
+  app.get('/api/research/jobs/:id/runs', async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim()
+      const limit = Number(req.query?.limit || 10)
+
+      const r = await listRuns(adminCfg, id, limit)
+      if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
+      return ok(res, r.data ?? {})
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_runs_error', msg)
+    }
+  })
+
+  app.delete('/api/research/jobs/:id', async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim()
+      const r = await deleteJob(adminCfg, id)
+      if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
+      return ok(res, { upstream: r.data })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_delete_error', msg)
+    }
+  })
+}
+

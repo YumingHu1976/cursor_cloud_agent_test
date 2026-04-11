@@ -10,6 +10,7 @@ import { PromptArchivesPage } from './pages/PromptArchivesPage'
 import { PromptArchiveDetailPage } from './pages/PromptArchiveDetailPage'
 import { DimensionRefinementPage } from './pages/DimensionRefinementPage'
 import { MiningTasksPage } from './pages/MiningTasksPage'
+import { ResearchJobsPage } from './pages/ResearchJobsPage'
 
 type PromptArchiveNav = { mode: 'list' } | { mode: 'detail'; id: string }
 
@@ -40,6 +41,11 @@ export default function App() {
         id: 'mining' as const,
         label: '挖矿任务',
         description: '本地任务 → OpenClaw 执行 → callback 回推 → 状态与结果展示',
+      },
+      {
+        id: 'research' as const,
+        label: '定时研究',
+        description: 'Cron 控制面：创建/启停/手动 run/查看 runs（v1）',
       },
       {
         id: 'promptArchives' as const,
@@ -93,7 +99,9 @@ export default function App() {
         className={[
           'mx-auto w-full py-8',
           // 仅对 mining 页面放宽：控制影响面
-          active === 'mining' ? 'max-w-screen-2xl px-4' : 'max-w-6xl px-6',
+          active === 'mining' || active === 'research'
+            ? 'max-w-screen-2xl px-4'
+            : 'max-w-6xl px-6',
         ].join(' ')}
       >
         {active === 'forge' && (
@@ -118,6 +126,9 @@ export default function App() {
         )}
         {active === 'mining' && (
           <MiningTasksPage onBackToForge={() => setActive('forge')} />
+        )}
+        {active === 'research' && (
+          <ResearchJobsPage onBackToForge={() => setActive('forge')} />
         )}
         {active === 'promptArchives' && promptArchiveNav.mode === 'list' && (
           <PromptArchivesPage

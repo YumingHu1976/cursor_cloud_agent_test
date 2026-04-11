@@ -4,6 +4,7 @@ export type TopNavItemId =
   | 'promptTemplates'
   | 'forgeRules'
   | 'mining'
+  | 'research'
   | 'promptArchives'
   | 'dimensionRefinement'
   | 'llmPlayground'

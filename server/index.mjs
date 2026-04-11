@@ -3,7 +3,9 @@ import dotenv from 'dotenv'
 import OpenAI from 'openai'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import http from 'node:http'
 import { createMiningStorage } from './miningStorage.mjs'
+import { registerResearchRoutes } from './researchApi.mjs'
 import {
   loadOpenClawConfig,
   mapCallbackPayload,
@@ -108,6 +110,12 @@ const miningStoragePath = String(
 ).trim()
 const miningStore = createMiningStorage(miningStoragePath)
 const openclawCfg = loadOpenClawConfig(process.env)
+
+// -----------------------------------------------------------------------------
+// OpenClaw 定时资讯研究任务控制台 v1（Cron 控制面）
+// -----------------------------------------------------------------------------
+
+registerResearchRoutes(app)
 
 function ok(res, data) {
   return res.json({ ok: true, data })
@@ -292,7 +300,8 @@ app.get(/.*/, (_req, res) => {
   res.sendFile(path.join(DIST_DIR, 'index.html'))
 })
 
-app.listen(port, '0.0.0.0', () => {
+const server = http.createServer(app)
+server.listen(port, '0.0.0.0', () => {
   // eslint-disable-next-line no-console
   console.log(`[storyforge] server listening on http://0.0.0.0:${port}`)
   // eslint-disable-next-line no-console

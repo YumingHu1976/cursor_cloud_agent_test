@@ -1,0 +1,102 @@
+export type ApiError = { code: string; message: string; details?: unknown }
+
+export type ApiOk<T> = { ok: true; data: T }
+export type ApiFail = { ok: false; error: ApiError }
+export type ApiResp<T> = ApiOk<T> | ApiFail
+
+export type ResearchJob = {
+  id: string
+  name: string
+  enabled: boolean
+  scheduleType: 'cron' | 'every' | 'at'
+  scheduleValue: string
+  timezone: string
+  openclawJobId: string
+  presetKey: string
+  lastRunId: string
+  lastRunAt: string | null
+  lastRunStatus: string
+  lastSummary: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type ResearchRunItem = {
+  runId: string
+  status: string
+  startedAt: string | null
+  finishedAt: string | null
+  summary: string
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<ApiResp<T>> {
+  try {
+    const resp = await fetch(url, init)
+    const text = await resp.text()
+    try {
+      return JSON.parse(text) as ApiResp<T>
+    } catch {
+      return {
+        ok: false,
+        error: {
+          code: 'invalid_proxy_response',
+          message: '代理层返回了非 JSON 响应。',
+          details: { upstream_status: resp.status, upstream_body: text },
+        },
+      }
+    }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    return { ok: false, error: { code: 'network_error', message: msg } }
+  }
+}
+
+export async function listJobs(): Promise<ApiResp<{ items: ResearchJob[]; diagnostics?: unknown }>> {
+  return requestJson('/api/research/jobs')
+}
+
+export async function createJob(input: {
+  name: string
+  scheduleType: 'cron' | 'every' | 'at'
+  scheduleValue: string
+  timezone: string
+}): Promise<ApiResp<{ job: ResearchJob; note?: string }>> {
+  return requestJson('/api/research/jobs', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...input, preset: 'ai_strategy_research_hourly' }),
+  })
+}
+
+export async function patchJob(
+  id: string,
+  patch: Partial<Pick<ResearchJob, 'enabled' | 'name' | 'scheduleType' | 'scheduleValue' | 'timezone'>>,
+): Promise<ApiResp<{ job: ResearchJob }>> {
+  return requestJson(`/api/research/jobs/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+}
+
+export async function runJob(
+  id: string,
+): Promise<ApiResp<{ job: ResearchJob; run: { runId: string } }>> {
+  return requestJson(`/api/research/jobs/${encodeURIComponent(id)}/run`, { method: 'POST' })
+}
+
+export async function listRuns(
+  id: string,
+  limit = 10,
+): Promise<ApiResp<{ jobId: string; limit: number; count: number; runs: ResearchRunItem[] }>> {
+  return requestJson(`/api/research/jobs/${encodeURIComponent(id)}/runs?limit=${encodeURIComponent(String(limit))}`)
+}
+
+export async function deleteJob(id: string): Promise<ApiResp<{ job: ResearchJob }>> {
+  return requestJson(`/api/research/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+export async function cronStatus(): Promise<ApiResp<{ ok: boolean; preview: string }>> {
+  return requestJson('/api/research/cron/status')
+}
+
