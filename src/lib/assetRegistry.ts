@@ -30,6 +30,7 @@ export type AssetCountKind =
   | 'playground-draft-object'
   | 'external-research'
   | 'mining-presets-api'
+  | 'raw-mine-archives-api'
 
 export type AssetRegistryEntry = {
   id: string
@@ -272,6 +273,19 @@ export const ASSET_REGISTRY: AssetRegistryEntry[] = [
     purpose: '定时研究用的挖矿 prompt 真源；合并内置与用户覆盖；非 PromptTemplate',
     closure: '是',
     countKind: 'mining-presets-api',
+  },
+  {
+    id: 'raw_mine_archive',
+    name: 'RawMineArchive',
+    category: '原矿档案',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: 'server/data/rawMineArchives.json',
+    navTarget: 'rawMineArchives',
+    entryLabel: '原矿档案库',
+    purpose: '定时研究 run 完整 Markdown 本地真源 + 派生 JSON；比 ResearchTopicCandidateDraft 更原始',
+    closure: '是',
+    countKind: 'raw-mine-archives-api',
   },
   {
     id: 'research_job',

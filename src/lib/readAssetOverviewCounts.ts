@@ -66,6 +66,7 @@ export function formatCountForEntry(entry: AssetRegistryEntry): CountDisplay {
     case 'external-research':
       return '—'
     case 'mining-presets-api':
+    case 'raw-mine-archives-api':
       return '—'
     default:
       return '—'

@@ -11,6 +11,12 @@ import type {
 } from '../domain/models'
 import { RESEARCH_MANUAL_SOURCE_REFINEMENT_ID } from './researchManualConstants'
 import {
+  parseRawMineArchiveEnvelope,
+  readResearchTopicCandidateDraftsFromStorage,
+  readRuleCandidateDraftsFromStorage,
+  readTemplateCandidateDraftsFromStorage,
+} from './researchCandidateDedupe'
+import {
   agentProfileRepo,
   decompositionRepo,
   dimensionRefinementRepo,
@@ -49,9 +55,68 @@ export const INSTANCE_CATALOG_IDS = [
   'research_topic_candidate_draft',
   'decomposition_result',
   'mining_preset',
+  'raw_mine_archive',
 ] as const
 
 export type InstanceCatalogId = (typeof INSTANCE_CATALOG_IDS)[number]
+
+export type RawMineArchiveLinkCounts = { topic: number; rule: number; template: number }
+
+/** 统计各 RawMineArchive id 在本地候选中的关联条数（选题看 raw_mine_archive_id；规则/模板看 envelope）。 */
+export function buildRawMineArchiveCandidateCounts(): Record<string, RawMineArchiveLinkCounts> {
+  const acc: Record<string, RawMineArchiveLinkCounts> = {}
+  const bump = (id: string, k: keyof RawMineArchiveLinkCounts) => {
+    if (!id) return
+    if (!acc[id]) acc[id] = { topic: 0, rule: 0, template: 0 }
+    acc[id][k] += 1
+  }
+  for (const t of readResearchTopicCandidateDraftsFromStorage()) {
+    const id = t.raw_mine_archive_id?.trim()
+    if (id) bump(id, 'topic')
+  }
+  for (const d of readRuleCandidateDraftsFromStorage()) {
+    const p = parseRawMineArchiveEnvelope(d.raw_extraction_output)
+    if (p) bump(p.archiveId, 'rule')
+  }
+  for (const d of readTemplateCandidateDraftsFromStorage()) {
+    const p = parseRawMineArchiveEnvelope(d.raw_extraction_output)
+    if (p) bump(p.archiveId, 'template')
+  }
+  return acc
+}
+
+/** 服务端 RawMineArchive 列表 → 资产总览「实例明细」行 */
+export function mapRawMineArchivesToInstanceRows(
+  archives: Array<{
+    id: string
+    title: string
+    presetKey: string
+    jobId: string
+    runId: string
+    status: string
+    createdAt: string
+    updatedAt: string
+  }>,
+  linkCounts?: Record<string, RawMineArchiveLinkCounts>,
+): AssetInstanceRow[] {
+  return archives.map((a) => {
+    const c = linkCounts?.[a.id]
+    const linkHint = c
+      ? `本地候选：选题 ${c.topic} · 规则 ${c.rule} · 模板 ${c.template}`
+      : '本地候选：0（可在原矿档案库一键生成）'
+    return {
+      id: a.id,
+      label: a.title || '(无标题)',
+      created_at: a.createdAt || '—',
+      updated_at: a.updatedAt || '—',
+      storageKey: 'server/data/rawMineArchives.json',
+      relations:
+        'MiningPreset → ResearchJob/run → RawMineArchive → 选题/规则/模板候选（手动）→ 提炼升格',
+      wire: 'ok',
+      notes: `preset=${a.presetKey} · job=${a.jobId} · run=${a.runId} · status=${a.status} · ${linkHint}`,
+    }
+  })
+}
 
 /** 服务端 MiningPreset 列表 → 资产总览「实例明细」行（无 localStorage 键） */
 export function mapMiningPresetsToInstanceRows(
@@ -71,7 +136,7 @@ export function mapMiningPresetsToInstanceRows(
     created_at: p.createdAt || '—',
     updated_at: p.updatedAt || '—',
     storageKey: 'server/data/miningPresets.json（自建）+ researchPresets.mjs（内置）',
-    relations: '挖矿模板 → 定时研究任务（presetKey）→ runs → 手动写入候选',
+    relations: '挖矿模板 → 定时研究任务（presetKey）→ runs → RawMineArchive（原矿归档）/ 手动写入候选',
     wire: (p.origin === 'builtin' ? 'ok' : 'ok') as InstanceWireHint,
     notes: [p.origin ? `origin=${p.origin}` : null, p.description ? p.description.slice(0, 80) : null]
       .filter(Boolean)
@@ -126,7 +191,7 @@ function readSelectedIds(): {
 }
 
 export function readAssetInstanceRows(catalogId: InstanceCatalogId): AssetInstanceRow[] {
-  if (catalogId === 'mining_preset') return []
+  if (catalogId === 'mining_preset' || catalogId === 'raw_mine_archive') return []
 
   const sel = readSelectedIds()
   const archiveIdSet = new Set(
@@ -326,6 +391,7 @@ export function readAssetInstanceRows(catalogId: InstanceCatalogId): AssetInstan
     const list = ruleCandidateDraftRepo.normalizeList(safeJsonArray(key))
     return list.map((d) => {
       const env = tryParseResearchEnvelope(d.raw_extraction_output)
+      const rawMine = parseRawMineArchiveEnvelope(d.raw_extraction_output)
       const fromResearch =
         Boolean(env) || d.source_refinement_id === RESEARCH_MANUAL_SOURCE_REFINEMENT_ID
       const okRef = refinementIdSet.has(d.source_refinement_id)
@@ -335,10 +401,13 @@ export function readAssetInstanceRows(catalogId: InstanceCatalogId): AssetInstan
       if (fromResearch) wire = 'half-wired'
       else if (!okRef) wire = 'orphan'
       else if (evMiss.length) wire = 'half-wired'
+      const relRawMine = rawMine
+        ? `原矿档案 → 候选 · archiveId=${rawMine.archiveId} · preset=${rawMine.presetKey ?? '—'}`
+        : ''
       const relResearch = env
-        ? `research 手动写入候选 · job=${env.job?.id ?? '—'} · run=${env.run?.runId ?? '—'}`
-        : fromResearch
-          ? 'research 手动写入候选（无 envelope）'
+        ? `定时研究 run 直写候选 · job=${env.job?.id ?? '—'} · run=${env.run?.runId ?? '—'}`
+        : fromResearch && !rawMine
+          ? '研究路径候选（无 envelope）'
           : ''
       const promote =
         d.status === 'promoted' && d.promoted_to_formal_id
@@ -353,6 +422,7 @@ export function readAssetInstanceRows(catalogId: InstanceCatalogId): AssetInstan
         updated_at: d.updated_at || '—',
         storageKey: key,
         relations: [
+          relRawMine,
           relResearch,
           `source_refinement_id=${(d.source_refinement_id || '').slice(0, 12)}… · status=${d.status}`,
           promote,
@@ -374,6 +444,7 @@ export function readAssetInstanceRows(catalogId: InstanceCatalogId): AssetInstan
     const list = templateCandidateDraftRepo.normalizeList(safeJsonArray(key))
     return list.map((d) => {
       const env = tryParseResearchEnvelope(d.raw_extraction_output)
+      const rawMine = parseRawMineArchiveEnvelope(d.raw_extraction_output)
       const fromResearch =
         Boolean(env) || d.source_refinement_id === RESEARCH_MANUAL_SOURCE_REFINEMENT_ID
       const okRef = refinementIdSet.has(d.source_refinement_id)
@@ -383,10 +454,13 @@ export function readAssetInstanceRows(catalogId: InstanceCatalogId): AssetInstan
       if (fromResearch) wire = 'half-wired'
       else if (!okRef) wire = 'orphan'
       else if (evMiss.length) wire = 'half-wired'
+      const relRawMine = rawMine
+        ? `原矿档案 → 候选 · archiveId=${rawMine.archiveId} · preset=${rawMine.presetKey ?? '—'}`
+        : ''
       const relResearch = env
-        ? `research 手动写入候选 · job=${env.job?.id ?? '—'} · run=${env.run?.runId ?? '—'}`
-        : fromResearch
-          ? 'research 手动写入候选（无 envelope）'
+        ? `定时研究 run 直写候选 · job=${env.job?.id ?? '—'} · run=${env.run?.runId ?? '—'}`
+        : fromResearch && !rawMine
+          ? '研究路径候选（无 envelope）'
           : ''
       const promote =
         d.status === 'promoted' && d.promoted_to_formal_id
@@ -401,6 +475,7 @@ export function readAssetInstanceRows(catalogId: InstanceCatalogId): AssetInstan
         updated_at: d.updated_at || '—',
         storageKey: key,
         relations: [
+          relRawMine,
           relResearch,
           `source_refinement_id=${(d.source_refinement_id || '').slice(0, 12)}… · status=${d.status}`,
           promote,
@@ -420,23 +495,29 @@ export function readAssetInstanceRows(catalogId: InstanceCatalogId): AssetInstan
   if (catalogId === 'research_topic_candidate_draft') {
     const key = researchTopicCandidateDraftRepo.storageKey
     const list = safeJsonArray(key) as ResearchTopicCandidateDraft[]
-    return list.map((t) => ({
-      id: t.id,
-      label: `[${t.status}] ${t.title || '(无标题)'}`,
-      created_at: t.created_at || '—',
-      updated_at: t.updated_at || '—',
-      storageKey: key,
-      relations: `job=${t.source_job_id} · run=${t.source_run_id} · at=${t.source_run_at || '—'} · status=${t.status}`,
-      wire: 'half-wired' as InstanceWireHint,
-      notes: [
-        t.summary ? `summary: ${t.summary.slice(0, 80)}${t.summary.length > 80 ? '…' : ''}` : null,
-        t.source_excerpt
-          ? `excerpt: ${t.source_excerpt.slice(0, 60)}${t.source_excerpt.length > 60 ? '…' : ''}`
-          : null,
-      ]
-        .filter(Boolean)
-        .join(' · ') || '—',
-    }))
+    return list.map((t) => {
+      const rawMineId = t.raw_mine_archive_id?.trim()
+      const relRaw = rawMineId
+        ? `原矿档案 → 选题候选 · rawMineArchiveId=${rawMineId}`
+        : '定时研究 run 直写（无 raw_mine_archive_id）'
+      return {
+        id: t.id,
+        label: `[${t.status}] ${t.title || '(无标题)'}`,
+        created_at: t.created_at || '—',
+        updated_at: t.updated_at || '—',
+        storageKey: key,
+        relations: `${relRaw} · job=${t.source_job_id} · run=${t.source_run_id} · at=${t.source_run_at || '—'} · status=${t.status}`,
+        wire: 'half-wired' as InstanceWireHint,
+        notes: [
+          t.summary ? `summary: ${t.summary.slice(0, 80)}${t.summary.length > 80 ? '…' : ''}` : null,
+          t.source_excerpt
+            ? `excerpt: ${t.source_excerpt.slice(0, 60)}${t.source_excerpt.length > 60 ? '…' : ''}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(' · ') || '—',
+      }
+    })
   }
 
   if (catalogId === 'decomposition_result') {

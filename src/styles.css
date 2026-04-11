@@ -18,3 +18,56 @@ body {
   box-sizing: border-box;
 }
 
+/* 定时研究 run 全文 Markdown（react-markdown + sanitize，无 dangerouslySetInnerHTML） */
+@layer components {
+  .research-run-md {
+    @apply text-sm leading-relaxed text-white/90;
+  }
+  .research-run-md h1 {
+    @apply mt-4 border-b border-white/10 pb-2 text-xl font-semibold text-white;
+  }
+  .research-run-md h2 {
+    @apply mt-4 text-lg font-semibold text-white;
+  }
+  .research-run-md h3 {
+    @apply mt-3 text-base font-semibold text-white/95;
+  }
+  .research-run-md p {
+    @apply my-2;
+  }
+  .research-run-md ul {
+    @apply my-2 list-disc pl-5;
+  }
+  .research-run-md ol {
+    @apply my-2 list-decimal pl-5;
+  }
+  .research-run-md li {
+    @apply my-0.5;
+  }
+  .research-run-md blockquote {
+    @apply my-2 border-l-2 border-cyan-500/40 pl-3 text-white/75 italic;
+  }
+  .research-run-md a {
+    @apply text-cyan-300 underline decoration-cyan-500/40 hover:text-cyan-200;
+  }
+  .research-run-md code {
+    @apply rounded bg-white/10 px-1 py-0.5 font-mono text-[12px] text-cyan-100/90;
+  }
+  .research-run-md pre {
+    @apply my-3 overflow-x-auto rounded-lg border border-white/10 bg-black/40 p-3;
+  }
+  .research-run-md pre code {
+    @apply bg-transparent p-0 text-[12px] text-white/85;
+  }
+  .research-run-md table {
+    @apply my-3 w-full border-collapse text-left text-xs;
+  }
+  .research-run-md th,
+  .research-run-md td {
+    @apply border border-white/15 px-2 py-1.5 align-top;
+  }
+  .research-run-md th {
+    @apply bg-white/5 text-white/90;
+  }
+}
+

@@ -23,10 +23,13 @@ import {
   readRuleCandidateDraftsFromStorage,
   readTemplateCandidateDraftsFromStorage,
 } from '../lib/researchCandidateDedupe'
+import { ResearchRunContentPanel, type RunBodyView } from '../components/ResearchRunContentPanel'
 import {
   createJob,
+  createRawMineArchive,
   cronStatus,
   deleteJob,
+  getResearchRunContent,
   listJobs,
   listResearchPresets,
   listRuns,
@@ -34,8 +37,13 @@ import {
   runJob,
   type ResearchJob,
   type ResearchPresetMeta,
+  type ResearchRunContentPayload,
   type ResearchRunItem,
 } from '../services/research/client'
+
+function runContentCacheKey(jobId: string, runId: string) {
+  return `${jobId}::${runId}`
+}
 
 /** 用于将 runs 统一为「最新在前」，避免依赖上游数组顺序假设。 */
 function runSortKeyMs(r: ResearchRunItem): number {
@@ -92,6 +100,7 @@ export function ResearchJobsPage(props: {
   onOpenMiningPresets?: () => void
   onOpenDimensionRefinement?: () => void
   onOpenResearchTopicCandidates?: () => void
+  onOpenRawMineArchives?: () => void
 }) {
   const [loading, setLoading] = useState(false)
   const [items, setItems] = useState<ResearchJob[]>([])
@@ -106,6 +115,15 @@ export function ResearchJobsPage(props: {
   const [runsNote, setRunsNote] = useState<string>('')
   const [runSubmittingId, setRunSubmittingId] = useState<string | null>(null)
   const [selectedRunId, setSelectedRunId] = useState<string>('')
+  const [runBodyView, setRunBodyView] = useState<RunBodyView>('render')
+  const [runContentByKey, setRunContentByKey] = useState<Record<string, ResearchRunContentPayload>>({})
+  const [runContentLoading, setRunContentLoading] = useState(false)
+  const [runContentErr, setRunContentErr] = useState<{
+    code: string
+    message: string
+    details?: unknown
+  } | null>(null)
+  const [rawArchiveBusy, setRawArchiveBusy] = useState(false)
 
   const [, setRuleDrafts] = useLocalStorageJsonState<RuleCandidateDraft[]>(
     ruleCandidateDraftRepo.storageKey,
@@ -138,8 +156,71 @@ export function ResearchJobsPage(props: {
     [runsSorted, selectedRunId],
   )
 
+  const runContentKey =
+    selected && selectedRunId ? runContentCacheKey(selected.id, selectedRunId) : ''
+  const loadedRunContent = runContentKey ? runContentByKey[runContentKey] : undefined
+
+  useEffect(() => {
+    setRunBodyView('render')
+  }, [selectedRunId])
+
+  useEffect(() => {
+    if (!selectedId || !selectedRunId) {
+      setRunContentLoading(false)
+      setRunContentErr(null)
+      return
+    }
+    const ck = runContentCacheKey(selectedId, selectedRunId)
+    if (runContentByKey[ck]) {
+      setRunContentLoading(false)
+      setRunContentErr(null)
+      return
+    }
+    let cancelled = false
+    setRunContentLoading(true)
+    setRunContentErr(null)
+    void (async () => {
+      const r = await getResearchRunContent(selectedId, selectedRunId)
+      if (cancelled) return
+      setRunContentLoading(false)
+      if (!r.ok) {
+        setRunContentErr(r.error)
+        return
+      }
+      setRunContentByKey((prev) => ({ ...prev, [ck]: r.data as ResearchRunContentPayload }))
+      setRunContentErr(null)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [selectedId, selectedRunId, runContentByKey])
+
+  /** 列表里的轻量摘要（runs 接口） */
+  const activeRunSummary = useMemo(
+    () => String(activeRun?.summary ?? '').trim(),
+    [activeRun],
+  )
+
+  /** 按需接口已缓存的完整正文（与当前选中 run 对齐） */
+  const activeRunFullContent = useMemo(() => {
+    if (!selectedId || !activeRun?.runId) return ''
+    const ck = runContentCacheKey(selectedId, activeRun.runId)
+    return String(runContentByKey[ck]?.content ?? '').trim()
+  }, [selectedId, activeRun?.runId, runContentByKey])
+
+  /** 写入候选统一正文：优先完整 content，否则回退 summary */
+  const activeRunSourceText = useMemo(() => {
+    if (activeRunFullContent) return activeRunFullContent
+    return activeRunSummary
+  }, [activeRunFullContent, activeRunSummary])
+
+  const runForIngest = useMemo((): ResearchRunItem | null => {
+    if (!activeRun) return null
+    return { ...activeRun, summary: activeRunSourceText }
+  }, [activeRun, activeRunSourceText])
+
   const canManualIngest = Boolean(
-    selected && activeRun?.runId && String(activeRun.summary || '').trim().length > 0,
+    selected && activeRun?.runId && activeRunSourceText.length > 0,
   )
 
   const latestRunFromList = useMemo(() => {
@@ -155,7 +236,7 @@ export function ResearchJobsPage(props: {
 
   const [err, setErr] = useState<string>('')
   const [note, setNote] = useState<string>('')
-  const [followUp, setFollowUp] = useState<null | 'rule' | 'template' | 'topic'>(null)
+  const [followUp, setFollowUp] = useState<null | 'rule' | 'template' | 'topic' | 'rawMine'>(null)
 
   const [createOpen, setCreateOpen] = useState(false)
   const [presetMetas, setPresetMetas] = useState<ResearchPresetMeta[]>([])
@@ -211,7 +292,7 @@ export function ResearchJobsPage(props: {
   }, [])
 
   function ingestResearchTopic() {
-    if (!selected || !activeRun || !canManualIngest) return
+    if (!selected || !activeRun || !runForIngest || !canManualIngest) return
     const dup = findDuplicateResearchTopicDraft(
       readResearchTopicCandidateDraftsFromStorage(),
       selected.id,
@@ -223,7 +304,7 @@ export function ResearchJobsPage(props: {
       setNote('该研究 run 的选题候选已存在。')
       return
     }
-    const row = buildResearchTopicCandidateDraft(selected, activeRun)
+    const row = buildResearchTopicCandidateDraft(selected, runForIngest)
     setTopicDrafts((prev) => [row, ...researchTopicCandidateDraftRepo.normalizeList(prev)])
     setErr('')
     setFollowUp('topic')
@@ -233,7 +314,7 @@ export function ResearchJobsPage(props: {
   }
 
   function ingestRuleDraft() {
-    if (!selected || !activeRun || !canManualIngest) return
+    if (!selected || !activeRun || !runForIngest || !canManualIngest) return
     const dup = findDuplicateResearchRuleDraft(
       readRuleCandidateDraftsFromStorage(),
       selected.id,
@@ -245,7 +326,7 @@ export function ResearchJobsPage(props: {
       setNote('该研究 run 的规则候选已存在。')
       return
     }
-    const row = buildRuleCandidateDraftFromResearch(selected, activeRun)
+    const row = buildRuleCandidateDraftFromResearch(selected, runForIngest)
     setRuleDrafts((prev) => [row, ...ruleCandidateDraftRepo.normalizeList(prev)])
     setErr('')
     setFollowUp('rule')
@@ -255,7 +336,7 @@ export function ResearchJobsPage(props: {
   }
 
   function ingestTemplateDraft() {
-    if (!selected || !activeRun || !canManualIngest) return
+    if (!selected || !activeRun || !runForIngest || !canManualIngest) return
     const dup = findDuplicateResearchTemplateDraft(
       readTemplateCandidateDraftsFromStorage(),
       selected.id,
@@ -267,13 +348,62 @@ export function ResearchJobsPage(props: {
       setNote('该研究 run 的模板候选已存在。')
       return
     }
-    const row = buildTemplateCandidateDraftFromResearch(selected, activeRun)
+    const row = buildTemplateCandidateDraftFromResearch(selected, runForIngest)
     setTemplateDrafts((prev) => [row, ...templateCandidateDraftRepo.normalizeList(prev)])
     setErr('')
     setFollowUp('template')
     setNote(
       `已写入本地 TemplateCandidateDraft（id=${row.id}）。可在单维提炼台继续精修模板草案。`,
     )
+  }
+
+  async function onArchiveRawMine() {
+    if (!selected || !activeRun || !canManualIngest) return
+    setErr('')
+    setFollowUp(null)
+    setRawArchiveBusy(true)
+    try {
+      const sessionKey =
+        loadedRunContent && loadedRunContent.sessionKey != null
+          ? String(loadedRunContent.sessionKey).trim()
+          : undefined
+      const sourceSummary =
+        (activeRun.summary && String(activeRun.summary).trim()) ||
+        (loadedRunContent && typeof loadedRunContent.summary === 'string' ? loadedRunContent.summary.trim() : '') ||
+        undefined
+      const r = await createRawMineArchive({
+        presetKey: selected.presetKey,
+        jobId: selected.id,
+        runId: activeRun.runId,
+        ...(sessionKey ? { sessionKey } : {}),
+        ...(sourceSummary ? { sourceSummary } : {}),
+        rawMarkdown: activeRunSourceText,
+        sourceMeta: {
+          contentSource: loadedRunContent?.contentSource,
+          contentLength:
+            typeof loadedRunContent?.contentLength === 'number' ? loadedRunContent.contentLength : undefined,
+        },
+      })
+      if (!r.ok) {
+        if (r.error.code === 'raw_mine_duplicate') {
+          setFollowUp(null)
+          setNote('该 run 已归档为原矿（同一 jobId + runId 不重复创建）。')
+          return
+        }
+        setNote('')
+        setErr(`归档失败：${r.error.code}: ${r.error.message}`)
+        return
+      }
+      setErr('')
+      setNote(
+        `已归档为原矿（id=${r.data.archive.id}）。Markdown 真源与派生 JSON 已写入服务端 server/data/rawMineArchives.json。`,
+      )
+      if (props.onOpenRawMineArchives) {
+        setFollowUp('rawMine')
+      }
+    } finally {
+      setRawArchiveBusy(false)
+    }
   }
 
   async function refresh() {
@@ -510,6 +640,15 @@ export function ResearchJobsPage(props: {
                   前往选题候选页查看
                 </button>
               )}
+              {followUp === 'rawMine' && props.onOpenRawMineArchives && (
+                <button
+                  type="button"
+                  onClick={() => props.onOpenRawMineArchives?.()}
+                  className="rounded-lg border border-cyan-400/30 bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25"
+                >
+                  前往原矿档案库
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -734,9 +873,17 @@ export function ResearchJobsPage(props: {
                 <div className="mt-4 rounded-lg border border-white/10 bg-black/25 p-3">
                   <div className="text-xs font-semibold text-white/85">手动写入本地候选（非自动）</div>
                   <p className="mt-1 text-[11px] leading-relaxed text-white/50">
-                    以当前<strong>选中 run</strong>的 <code className="text-white/70">summary</code>{' '}
-                    为输入；写入 localStorage 候选层并保留 job/run 证据。无 summary 文本时不可写入候选。
+                    以当前<strong>选中 run</strong>的文本为输入：若右侧已加载到完整正文，则<strong>优先使用</strong>{' '}
+                    <code className="text-white/70">content</code>；否则使用列表里的{' '}
+                    <code className="text-white/70">summary</code>。正文加载中但摘要可用时，也可先写入（稍后可再拉正文后重试写入新草稿）。
+                    两者皆空时不可写入。
                   </p>
+                  {activeRun && canManualIngest && (
+                    <p className="mt-1 text-[11px] text-cyan-200/70">
+                      本次将写入字符数约 {activeRunSourceText.length}
+                      {activeRunFullContent ? '（来源：完整 content）' : '（来源：列表 summary）'}
+                    </p>
+                  )}
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -763,6 +910,26 @@ export function ResearchJobsPage(props: {
                       生成模板候选
                     </button>
                   </div>
+
+                  <div className="mt-4 border-t border-white/10 pt-3">
+                    <div className="text-xs font-semibold text-white/85">原矿归档（RawMineArchive）</div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-white/50">
+                      手动将当前选中 run 的可用正文写入服务端 <code className="text-white/60">server/data/rawMineArchives.json</code>
+                      ：保留 <strong>Markdown 原文</strong>，并生成保守 <strong>派生 JSON</strong>。与候选层、PromptTemplate、MiningPreset
+                      均不混用。同一 <code className="text-white/60">jobId + runId</code> 不重复建档。
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={!canManualIngest || rawArchiveBusy}
+                        onClick={() => void onArchiveRawMine()}
+                        className="rounded-md border border-amber-400/25 bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        {rawArchiveBusy ? '归档中…' : '归档为原矿'}
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
                     {props.onOpenAssets && (
                       <button
@@ -791,49 +958,162 @@ export function ResearchJobsPage(props: {
                         打开研究选题候选页
                       </button>
                     )}
+                    {props.onOpenRawMineArchives && (
+                      <button
+                        type="button"
+                        onClick={props.onOpenRawMineArchives}
+                        className="text-cyan-200/90 underline decoration-cyan-500/40 hover:text-cyan-100"
+                      >
+                        打开原矿档案库
+                      </button>
+                    )}
                   </div>
                 </div>
 
-                <div className="mt-3 space-y-2">
-                  {runsLoading && (
-                    <div className="text-sm text-white/60">加载中…</div>
-                  )}
-                  {!runsLoading && runs.length === 0 && (
-                    <div className="rounded-md border border-dashed border-white/10 bg-black/20 p-4 text-sm text-white/60">
-                      暂无可展示的 runs（或 OpenClaw 输出暂不可结构化解析）。
-                    </div>
-                  )}
-                  {runsSorted.map((r, idx) => (
-                    <button
-                      key={r.runId || `run-${idx}`}
-                      type="button"
-                      onClick={() => setSelectedRunId(r.runId)}
-                      className={[
-                        'w-full rounded-lg border p-3 text-left transition',
-                        r.runId && r.runId === selectedRunId
-                          ? 'border-cyan-400/35 bg-cyan-500/10'
-                          : 'border-white/10 bg-black/20 hover:bg-black/30',
-                      ].join(' ')}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="text-sm font-semibold">{r.runId || '(no id)'}</div>
-                        <div className="text-xs text-white/60">{r.status || '-'}</div>
+                <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(0,42%)_minmax(0,58%)]">
+                  <div className="space-y-2">
+                    {runsLoading && (
+                      <div className="text-sm text-white/60">加载中…</div>
+                    )}
+                    {!runsLoading && runs.length === 0 && (
+                      <div className="rounded-md border border-dashed border-white/10 bg-black/20 p-4 text-sm text-white/60">
+                        暂无可展示的 runs（或 OpenClaw 输出暂不可结构化解析）。
                       </div>
-                      {(r.startedAt || r.finishedAt) && (
-                        <div className="mt-1 text-xs text-white/60">
-                          {r.startedAt || '-'} → {r.finishedAt || '-'}
+                    )}
+                    {runsSorted.map((r, idx) => (
+                      <button
+                        key={r.runId || `run-${idx}`}
+                        type="button"
+                        onClick={() => setSelectedRunId(r.runId)}
+                        className={[
+                          'w-full rounded-lg border p-3 text-left transition',
+                          r.runId && r.runId === selectedRunId
+                            ? 'border-cyan-400/35 bg-cyan-500/10'
+                            : 'border-white/10 bg-black/20 hover:bg-black/30',
+                        ].join(' ')}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0 truncate text-sm font-semibold">{r.runId || '(no id)'}</div>
+                          <div className="shrink-0 text-xs text-white/60">{r.status || '-'}</div>
                         </div>
-                      )}
-                      {r.durationMs != null && (
-                        <div className="mt-1 text-xs text-white/60">durationMs: {String(r.durationMs)}</div>
-                      )}
-                      {r.summary && (
-                        <div className="mt-2 whitespace-pre-wrap text-sm text-white/80">
-                          {r.summary}
+                        {(r.startedAt || r.finishedAt) && (
+                          <div className="mt-1 text-xs text-white/60">
+                            {r.startedAt || '-'} → {r.finishedAt || '-'}
+                          </div>
+                        )}
+                        {r.durationMs != null && (
+                          <div className="mt-1 text-xs text-white/60">durationMs: {String(r.durationMs)}</div>
+                        )}
+                        {r.summary && (
+                          <div
+                            className="mt-2 line-clamp-4 whitespace-pre-wrap break-words text-sm text-white/75"
+                            title={r.summary}
+                          >
+                            {r.summary}
+                          </div>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="min-h-0 rounded-lg border border-white/10 bg-black/20 p-3">
+                    <div className="text-xs font-semibold text-white/85">Run 正文（按需加载）</div>
+                    {!selectedRunId && (
+                      <div className="mt-2 text-sm text-white/50">点击左侧一条 run 查看完整正文。</div>
+                    )}
+                    {selectedRunId && (
+                      <>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] text-white/45">runId</span>
+                          <code className="truncate text-[11px] text-cyan-100/90">{selectedRunId}</code>
                         </div>
-                      )}
-                    </button>
-                  ))}
+                        {loadedRunContent && (
+                          <div className="mt-2 space-y-1 text-[11px] leading-relaxed text-white/50">
+                            {loadedRunContent.sessionKey != null && loadedRunContent.sessionKey !== '' && (
+                              <div>
+                                <span className="text-white/40">sessionKey</span>{' '}
+                                <code className="text-white/65">{String(loadedRunContent.sessionKey)}</code>
+                              </div>
+                            )}
+                            {loadedRunContent.contentSource != null && loadedRunContent.contentSource !== '' && (
+                              <div>
+                                <span className="text-white/40">contentSource</span>{' '}
+                                <code className="text-white/65">{String(loadedRunContent.contentSource)}</code>
+                              </div>
+                            )}
+                            {typeof loadedRunContent.contentLength === 'number' && (
+                              <div>
+                                <span className="text-white/40">contentLength</span>{' '}
+                                {loadedRunContent.contentLength}
+                              </div>
+                            )}
+                            {typeof loadedRunContent.ts === 'number' && (
+                              <div>
+                                <span className="text-white/40">ts</span> {loadedRunContent.ts}
+                              </div>
+                            )}
+                            {typeof loadedRunContent.summary === 'string' && loadedRunContent.summary.trim() && (
+                              <div className="border-t border-white/10 pt-2 text-white/60">
+                                <span className="text-white/40">summary（接口）</span>
+                                <div className="mt-1 whitespace-pre-wrap text-white/75">{loadedRunContent.summary}</div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setRunBodyView('render')}
+                            className={[
+                              'rounded-md px-2.5 py-1.5 text-xs font-semibold',
+                              runBodyView === 'render'
+                                ? 'bg-cyan-500/25 text-cyan-100'
+                                : 'border border-white/15 bg-white/5 text-white/70 hover:bg-white/10',
+                            ].join(' ')}
+                          >
+                            Markdown 渲染
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRunBodyView('raw')}
+                            className={[
+                              'rounded-md px-2.5 py-1.5 text-xs font-semibold',
+                              runBodyView === 'raw'
+                                ? 'bg-cyan-500/25 text-cyan-100'
+                                : 'border border-white/15 bg-white/5 text-white/70 hover:bg-white/10',
+                            ].join(' ')}
+                          >
+                            Raw Markdown
+                          </button>
+                        </div>
+                        {runContentLoading && (
+                          <div className="mt-3 text-sm text-white/60">正在加载完整正文…</div>
+                        )}
+                        {runContentErr && !runContentLoading && (
+                          <div className="mt-3 rounded-lg border border-red-400/25 bg-red-500/10 p-3 text-sm text-red-200">
+                            <div>
+                              {runContentErr.code}: {runContentErr.message}
+                            </div>
+                            {runContentErr.details !== undefined && (
+                              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-red-100/85">
+                                {typeof runContentErr.details === 'string'
+                                  ? runContentErr.details
+                                  : JSON.stringify(runContentErr.details, null, 2)}
+                              </pre>
+                            )}
+                          </div>
+                        )}
+                        {!runContentLoading && !runContentErr && loadedRunContent && (
+                          <div className="mt-3 min-h-0">
+                            <ResearchRunContentPanel
+                              view={runBodyView}
+                              markdown={String(loadedRunContent.content ?? '')}
+                            />
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

@@ -4,7 +4,9 @@ import type { TopNavItemId } from '../components/TopNav'
 import { ASSET_REGISTRY } from '../lib/assetRegistry'
 import {
   INSTANCE_CATALOG_IDS,
+  buildRawMineArchiveCandidateCounts,
   mapMiningPresetsToInstanceRows,
+  mapRawMineArchivesToInstanceRows,
   readAssetInstanceRows,
   wireHintLabel,
   type InstanceCatalogId,
@@ -13,7 +15,7 @@ import {
   formatCountForEntry,
   summarizeRegistryCounts,
 } from '../lib/readAssetOverviewCounts'
-import { listJobs, listMiningPresets } from '../services/research/client'
+import { listJobs, listMiningPresets, listRawMineArchives } from '../services/research/client'
 import type { MiningPreset, ResearchJob } from '../services/research/client'
 
 function tierBadgeClass(tier: string) {
@@ -53,6 +55,19 @@ export function AssetsOverviewPage(props: {
   const [researchErr, setResearchErr] = useState(false)
   const [miningPresets, setMiningPresets] = useState<MiningPreset[] | null>(null)
   const [miningPresetErr, setMiningPresetErr] = useState(false)
+  const [rawMineArchives, setRawMineArchives] = useState<
+    Array<{
+      id: string
+      title: string
+      presetKey: string
+      jobId: string
+      runId: string
+      status: string
+      createdAt: string
+      updatedAt: string
+    }> | null
+  >(null)
+  const [rawMineErr, setRawMineErr] = useState(false)
   const [expandedInstance, setExpandedInstance] = useState<InstanceCatalogId | null>(null)
 
   const refreshLocal = useCallback(() => {
@@ -74,7 +89,7 @@ export function AssetsOverviewPage(props: {
   useEffect(() => {
     let cancelled = false
     ;(async () => {
-      const [r, m] = await Promise.all([listJobs(), listMiningPresets()])
+      const [r, m, raw] = await Promise.all([listJobs(), listMiningPresets(), listRawMineArchives()])
       if (cancelled) return
       if (r.ok) {
         setResearchJobs(r.data.items)
@@ -90,6 +105,13 @@ export function AssetsOverviewPage(props: {
         setMiningPresets(null)
         setMiningPresetErr(true)
       }
+      if (raw.ok) {
+        setRawMineArchives(raw.data.items || [])
+        setRawMineErr(false)
+      } else {
+        setRawMineArchives(null)
+        setRawMineErr(true)
+      }
     })()
     return () => {
       cancelled = true
@@ -98,19 +120,25 @@ export function AssetsOverviewPage(props: {
 
   const researchN = researchJobs?.length ?? null
   const miningPresetN = miningPresets?.length ?? null
+  const rawMineN = rawMineArchives?.length ?? null
 
   const researchLatest = useMemo(() => {
     if (!researchJobs || researchJobs.length === 0) return null
     return pickLatestRunJob(researchJobs)
   }, [researchJobs])
 
+  const rawMineLinkCounts = useMemo(() => buildRawMineArchiveCandidateCounts(), [tick])
+
   const instanceRows = useMemo(() => {
     if (!expandedInstance) return []
     if (expandedInstance === 'mining_preset') {
       return mapMiningPresetsToInstanceRows(miningPresets || [])
     }
+    if (expandedInstance === 'raw_mine_archive') {
+      return mapRawMineArchivesToInstanceRows(rawMineArchives || [], rawMineLinkCounts)
+    }
     return readAssetInstanceRows(expandedInstance)
-  }, [expandedInstance, tick, miningPresets])
+  }, [expandedInstance, tick, miningPresets, rawMineArchives, rawMineLinkCounts])
 
   const rows = useMemo(() => {
     return ASSET_REGISTRY.map((e) => {
@@ -125,9 +153,14 @@ export function AssetsOverviewPage(props: {
         else if (miningPresetN == null) count = '加载中…'
         else count = String(miningPresetN)
       }
+      if (e.id === 'raw_mine_archive') {
+        if (rawMineErr) count = '（未能拉取）'
+        else if (rawMineN == null) count = '加载中…'
+        else count = String(rawMineN)
+      }
       return { entry: e, count }
     })
-  }, [tick, researchN, researchErr, miningPresetN, miningPresetErr])
+  }, [tick, researchN, researchErr, miningPresetN, miningPresetErr, rawMineN, rawMineErr])
 
   const summary = useMemo(() => summarizeRegistryCounts(ASSET_REGISTRY), [tick])
 

@@ -41,16 +41,17 @@ export function AssetRelationshipChains() {
 
         <ChainCard
           title="C. 研究真源链"
-          closure="挖矿模板在服务端；任务/run 在 Admin；本地仅手动写入候选（不自动）"
+          closure="挖矿模板在服务端；任务/run 在 Admin；原矿与候选均为手动（不自动）"
           tone="partial"
           lines={[
             'MiningPreset（内置 researchPresets.mjs + server/data/miningPresets.json 合并）',
             '→ 定时研究：presetKey 创建任务；后端展开 prompt 为 message → OpenClaw Admin 执行',
             '→ ResearchJob / runs（OpenClaw Admin / Cron）',
-            '→ 用户在「定时研究」页一键写入：ResearchTopicCandidateDraft / RuleCandidateDraft / TemplateCandidateDraft',
-            '→ 证据：raw JSON envelope + job/run id（非自动、非静默）',
+            '→ RawMineArchive（server/data/rawMineArchives.json）：用户在「定时研究」页手动「归档为原矿」；Markdown 真源 + 派生 JSON',
+            '→ 候选：ResearchTopicCandidateDraft / RuleCandidateDraft / TemplateCandidateDraft（仍手动写入，比原矿更下游）',
+            '→ 证据：原矿含 job/run；候选另含 envelope + job/run id（均非自动）',
           ]}
-          foot="明确：MiningPreset 不是 PromptTemplate；不做 cron 完成后的自动写入；OpenClaw 仍为任务/run 真源。"
+          foot="明确：MiningPreset 不是 PromptTemplate；RawMineArchive 不是候选；不做 cron 完成后自动归档或自动写入候选；OpenClaw 仍为任务/run 真源。"
         />
 
         <ChainCard

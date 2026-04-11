@@ -7,6 +7,7 @@ export type TopNavItemId =
   | 'miningPresets'
   | 'mining'
   | 'research'
+  | 'rawMineArchives'
   | 'researchTopicCandidates'
   | 'promptArchives'
   | 'dimensionRefinement'

@@ -551,6 +551,10 @@ export const researchTopicCandidateDraftRepo = {
           : null,
       source_excerpt: String(raw?.source_excerpt || '').trim(),
       raw_research_text: String(raw?.raw_research_text || '').trim(),
+      raw_mine_archive_id:
+        typeof raw?.raw_mine_archive_id === 'string' && raw.raw_mine_archive_id.trim()
+          ? raw.raw_mine_archive_id.trim()
+          : undefined,
       status: normalizeDraftStatus(raw?.status),
       created_at: t,
       updated_at: u,

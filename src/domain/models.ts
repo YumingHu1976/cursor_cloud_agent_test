@@ -237,10 +237,62 @@ export type ResearchTopicCandidateDraft = {
   source_excerpt: string
   /** 原始 run.summary 全文（证据） */
   raw_research_text: string
+  /** 若由 RawMineArchive 生成选题候选，记录档案 id（与定时研究页直写互斥去重键） */
+  raw_mine_archive_id?: string
   status: DraftStatus
   created_at: ISODateString
   updated_at: ISODateString
 }
+
+/** 原矿归档：OpenClaw run 完整 Markdown 真源 + 派生 JSON（非 PromptTemplate / 非候选） */
+export type RawMineArchiveStatus = 'raw' | 'reviewed' | 'used'
+
+export type RawMineArchiveDerivedWork = {
+  name: string
+  timePosition?: string
+  heatReasonSummary?: string
+  categories?: string[]
+  rawSignals?: string[]
+  mineValues?: string[]
+}
+
+export type RawMineArchiveDerivedJson = {
+  title?: string
+  timeRange?: string
+  works?: RawMineArchiveDerivedWork[]
+  heatReasonCategories?: string[]
+  mineValues?: string[]
+  sourceMeta?: {
+    presetKey?: string
+    jobId?: string
+    runId?: string
+    sessionKey?: string
+    sourceSummary?: string
+    contentSource?: string
+    contentLength?: number
+  }
+}
+
+export type RawMineArchive = {
+  id: string
+  title: string
+  presetKey: string
+  jobId: string
+  runId: string
+  sessionKey?: string
+  sourceSummary?: string
+  rawMarkdown: string
+  derivedJson: RawMineArchiveDerivedJson
+  status: RawMineArchiveStatus
+  createdAt: ISODateString
+  updatedAt: ISODateString
+}
+
+/** 列表接口轻量项（无 rawMarkdown / derivedJson） */
+export type RawMineArchiveListItem = Pick<
+  RawMineArchive,
+  'id' | 'title' | 'presetKey' | 'jobId' | 'runId' | 'status' | 'createdAt' | 'updatedAt'
+>
 
 export type DecompositionResult = {
   id: string

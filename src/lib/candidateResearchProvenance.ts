@@ -26,6 +26,17 @@ export function appendResearchEvidenceBlock(
           `run.finishedAt: ${j.run?.finishedAt ?? '—'}`,
           '',
         ].join('\n')
+      } else if (j?.source === 'raw_mine_archive') {
+        const a = (j as { archive?: { id?: string; presetKey?: string; jobId?: string; runId?: string } }).archive
+        head = [
+          '',
+          '[Raw mine archive — envelope]',
+          `archive.id: ${a?.id ?? '—'}`,
+          `archive.presetKey: ${a?.presetKey ?? '—'}`,
+          `archive.jobId: ${a?.jobId ?? '—'}`,
+          `archive.runId: ${a?.runId ?? '—'}`,
+          '',
+        ].join('\n')
       }
     }
   } catch {

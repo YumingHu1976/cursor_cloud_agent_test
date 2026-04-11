@@ -12,6 +12,7 @@ import { PromptArchiveDetailPage } from './pages/PromptArchiveDetailPage'
 import { DimensionRefinementPage } from './pages/DimensionRefinementPage'
 import { MiningTasksPage } from './pages/MiningTasksPage'
 import { MiningPresetsPage } from './pages/MiningPresetsPage'
+import { RawMineArchivesPage } from './pages/RawMineArchivesPage'
 import { ResearchJobsPage } from './pages/ResearchJobsPage'
 import { ResearchTopicCandidatesPage } from './pages/ResearchTopicCandidatesPage'
 
@@ -55,6 +56,11 @@ export default function App() {
         id: 'research' as const,
         label: '定时研究',
         description: 'Cron 控制面：创建/启停/手动 run/查看 runs（v1）',
+      },
+      {
+        id: 'rawMineArchives' as const,
+        label: '原矿档案库',
+        description: 'RawMineArchive：run 完整 Markdown 本地归档 + 派生 JSON',
       },
       {
         id: 'researchTopicCandidates' as const,
@@ -115,6 +121,7 @@ export default function App() {
           // 仅对 mining 页面放宽：控制影响面
           active === 'mining' ||
           active === 'research' ||
+          active === 'rawMineArchives' ||
           active === 'miningPresets' ||
           active === 'researchTopicCandidates' ||
           active === 'assets'
@@ -167,6 +174,14 @@ export default function App() {
             onOpenMiningPresets={() => setActive('miningPresets')}
             onOpenDimensionRefinement={() => setActive('dimensionRefinement')}
             onOpenResearchTopicCandidates={() => setActive('researchTopicCandidates')}
+            onOpenRawMineArchives={() => setActive('rawMineArchives')}
+          />
+        )}
+        {active === 'rawMineArchives' && (
+          <RawMineArchivesPage
+            onBackToForge={() => setActive('forge')}
+            onOpenResearchTopicCandidates={() => setActive('researchTopicCandidates')}
+            onOpenDimensionRefinement={() => setActive('dimensionRefinement')}
           />
         )}
         {active === 'researchTopicCandidates' && (

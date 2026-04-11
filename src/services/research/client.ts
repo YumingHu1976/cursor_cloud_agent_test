@@ -1,3 +1,9 @@
+import type {
+  RawMineArchive,
+  RawMineArchiveListItem,
+  RawMineArchiveStatus,
+} from '../../domain/models'
+
 export type ApiError = { code: string; message: string; details?: unknown }
 
 export type ApiOk<T> = { ok: true; data: T }
@@ -165,11 +171,70 @@ export async function listRuns(
   return requestJson(`/api/research/jobs/${encodeURIComponent(id)}/runs?limit=${encodeURIComponent(String(limit))}`)
 }
 
+/** GET /api/research/jobs/:jobId/runs/:runId/content — 透传 Admin 正文载荷 */
+export type ResearchRunContentPayload = {
+  ok?: boolean
+  jobId?: string
+  runId?: string
+  sessionKey?: string
+  summary?: string
+  content?: string
+  contentSource?: string
+  contentLength?: number
+  ts?: number
+  [key: string]: unknown
+}
+
+export async function getResearchRunContent(
+  jobId: string,
+  runId: string,
+): Promise<ApiResp<ResearchRunContentPayload>> {
+  return requestJson(
+    `/api/research/jobs/${encodeURIComponent(jobId)}/runs/${encodeURIComponent(runId)}/content`,
+  )
+}
+
 export async function deleteJob(id: string): Promise<ApiResp<{ job: ResearchJob }>> {
   return requestJson(`/api/research/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
 export async function cronStatus(): Promise<ApiResp<Record<string, unknown>>> {
   return requestJson('/api/research/cron/status')
+}
+
+export async function listRawMineArchives(): Promise<ApiResp<{ items: RawMineArchiveListItem[] }>> {
+  return requestJson('/api/research/raw-mine-archives')
+}
+
+export async function getRawMineArchive(id: string): Promise<ApiResp<{ archive: RawMineArchive }>> {
+  return requestJson(`/api/research/raw-mine-archives/${encodeURIComponent(id)}`)
+}
+
+export async function createRawMineArchive(body: {
+  title?: string
+  presetKey: string
+  jobId: string
+  runId: string
+  sessionKey?: string
+  sourceSummary?: string
+  rawMarkdown: string
+  sourceMeta?: Record<string, unknown>
+}): Promise<ApiResp<{ archive: RawMineArchive }>> {
+  return requestJson('/api/research/raw-mine-archives', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function updateRawMineArchive(
+  id: string,
+  patch: { title?: string; status?: RawMineArchiveStatus },
+): Promise<ApiResp<{ archive: RawMineArchive }>> {
+  return requestJson(`/api/research/raw-mine-archives/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
 }
 

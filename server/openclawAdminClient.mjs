@@ -100,6 +100,14 @@ export async function listRuns(cfg, jobId, limit) {
   return requestJson(cfg, 'GET', `/api/cron/jobs/${encodeURIComponent(jobId)}/runs${qs}`)
 }
 
+export async function getRunContent(cfg, jobId, runId) {
+  return requestJson(
+    cfg,
+    'GET',
+    `/api/cron/jobs/${encodeURIComponent(jobId)}/runs/${encodeURIComponent(runId)}/content`,
+  )
+}
+
 export async function deleteJob(cfg, jobId) {
   return requestJson(cfg, 'DELETE', `/api/cron/jobs/${encodeURIComponent(jobId)}`)
 }

@@ -1,5 +1,5 @@
 import type { ForgeRule, PromptTemplate } from '../domain/models'
-import { parseResearchManualEnvelope } from './researchCandidateDedupe'
+import { parseRawMineArchiveEnvelope, parseResearchManualEnvelope } from './researchCandidateDedupe'
 import { forgeRuleRepo, promptTemplateRepo } from '../storage/repos'
 
 function readJsonArray(key: string): unknown[] {
@@ -21,14 +21,23 @@ export function readPromptTemplatesFromStorage(): PromptTemplate[] {
   return promptTemplateRepo.normalizeList(readJsonArray(promptTemplateRepo.storageKey))
 }
 
-/** 从候选 raw_extraction_output 解析 research_manual 的 job/run（若有）。 */
+/** 从候选 raw_extraction_output 解析 research_manual 或原矿 envelope 的追溯字段（若有）。 */
 export function extractResearchSourceFromCandidateRaw(raw: string): {
   jobId?: string
   runId?: string
+  rawMineArchiveId?: string
 } {
   const env = parseResearchManualEnvelope(raw)
-  if (!env) return {}
-  return { jobId: env.jobId, runId: env.runId }
+  if (env) return { jobId: env.jobId, runId: env.runId }
+  const mine = parseRawMineArchiveEnvelope(raw)
+  if (mine) {
+    return {
+      jobId: mine.jobId,
+      runId: mine.runId,
+      rawMineArchiveId: mine.archiveId,
+    }
+  }
+  return {}
 }
 
 export function findForgeRulePromotedFromCandidate(

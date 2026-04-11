@@ -2,6 +2,7 @@ import {
   createJob,
   deleteJob,
   getCronStatus,
+  getRunContent,
   listJobs,
   listRuns,
   loadOpenClawAdminConfig,
@@ -18,6 +19,12 @@ import {
   listValidPresetKeysForErrorMessage,
   updateMiningPreset,
 } from './miningPresetsStore.mjs'
+import {
+  createRawMineArchive,
+  getRawMineArchiveById,
+  listRawMineArchivesMeta,
+  updateRawMineArchive,
+} from './rawMineArchivesStore.mjs'
 
 function ok(res, data) {
   return res.json({ ok: true, data })
@@ -279,6 +286,30 @@ export function registerResearchRoutes(app) {
     }
   })
 
+  /** 按需拉取单条 run 完整正文（透传 Admin，不裁剪 content） */
+  app.get('/api/research/jobs/:jobId/runs/:runId/content', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '').trim()
+      const runId = String(req.params.runId || '').trim()
+      if (!jobId || !runId) {
+        return bad(res, 400, 'invalid_params', 'jobId 与 runId 均不能为空。')
+      }
+      const r = await getRunContent(adminCfg, jobId, runId)
+      if (!r.ok) {
+        const st =
+          r.error?.details && typeof r.error.details === 'object' && 'status' in r.error.details
+            ? Number((r.error.details).status)
+            : NaN
+        const httpStatus = Number.isFinite(st) && st >= 400 && st < 600 ? st : 502
+        return bad(res, httpStatus, r.error.code, r.error.message, r.error.details)
+      }
+      return ok(res, r.data ?? {})
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_run_content_error', msg)
+    }
+  })
+
   app.get('/api/research/jobs/:id/runs', async (req, res) => {
     try {
       const id = String(req.params.id || '').trim()
@@ -290,6 +321,59 @@ export function registerResearchRoutes(app) {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_runs_error', msg)
+    }
+  })
+
+  app.get('/api/research/raw-mine-archives', async (_req, res) => {
+    try {
+      const items = await listRawMineArchivesMeta()
+      return ok(res, { items })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'raw_mine_list_error', msg)
+    }
+  })
+
+  app.get('/api/research/raw-mine-archives/:id', async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim()
+      const row = await getRawMineArchiveById(id)
+      if (!row) return bad(res, 404, 'not_found', '未找到该原矿档案。')
+      return ok(res, { archive: row })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'raw_mine_get_error', msg)
+    }
+  })
+
+  app.post('/api/research/raw-mine-archives', async (req, res) => {
+    try {
+      const r = await createRawMineArchive(req.body || {})
+      if (!r.ok) {
+        if (r.code === 'raw_mine_duplicate') {
+          return bad(res, 409, r.code, r.message, r.details)
+        }
+        return bad(res, 400, r.code, r.message, r.details)
+      }
+      return ok(res, { archive: r.archive })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'raw_mine_create_error', msg)
+    }
+  })
+
+  app.put('/api/research/raw-mine-archives/:id', async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim()
+      const r = await updateRawMineArchive(id, req.body || {})
+      if (!r.ok) {
+        if (r.code === 'not_found') return bad(res, 404, r.code, r.message)
+        return bad(res, 400, r.code, r.message, r.details)
+      }
+      return ok(res, { archive: r.archive })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'raw_mine_update_error', msg)
     }
   })
 

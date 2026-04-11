@@ -26,6 +26,66 @@ export function parseResearchManualEnvelope(
   }
 }
 
+/** 与 researchCandidateIngest 中原矿路径 envelope 一致 */
+export function parseRawMineArchiveEnvelope(
+  raw: string,
+): { archiveId: string; presetKey?: string; jobId?: string; runId?: string } | null {
+  if (!raw || !raw.trim().startsWith('{')) return null
+  try {
+    const j = JSON.parse(raw) as {
+      source?: string
+      archive?: { id?: string; presetKey?: string; jobId?: string; runId?: string }
+    }
+    if (j?.source !== 'raw_mine_archive') return null
+    const archiveId = String(j.archive?.id || '').trim()
+    if (!archiveId) return null
+    return {
+      archiveId,
+      presetKey: j.archive?.presetKey ? String(j.archive.presetKey).trim() : undefined,
+      jobId: j.archive?.jobId ? String(j.archive.jobId).trim() : undefined,
+      runId: j.archive?.runId ? String(j.archive.runId).trim() : undefined,
+    }
+  } catch {
+    return null
+  }
+}
+
+export function findDuplicateResearchTopicDraftFromRawMine(
+  list: ResearchTopicCandidateDraft[],
+  archiveId: string,
+): ResearchTopicCandidateDraft | undefined {
+  const aid = String(archiveId || '').trim()
+  if (!aid) return undefined
+  const norm = researchTopicCandidateDraftRepo.normalizeList(list)
+  return norm.find((t) => String(t.raw_mine_archive_id || '').trim() === aid)
+}
+
+export function findDuplicateResearchRuleDraftFromRawMine(
+  list: RuleCandidateDraft[],
+  archiveId: string,
+): RuleCandidateDraft | undefined {
+  const aid = String(archiveId || '').trim()
+  if (!aid) return undefined
+  const norm = ruleCandidateDraftRepo.normalizeList(list)
+  return norm.find((d) => {
+    const p = parseRawMineArchiveEnvelope(d.raw_extraction_output)
+    return p && p.archiveId === aid
+  })
+}
+
+export function findDuplicateResearchTemplateDraftFromRawMine(
+  list: TemplateCandidateDraft[],
+  archiveId: string,
+): TemplateCandidateDraft | undefined {
+  const aid = String(archiveId || '').trim()
+  if (!aid) return undefined
+  const norm = templateCandidateDraftRepo.normalizeList(list)
+  return norm.find((d) => {
+    const p = parseRawMineArchiveEnvelope(d.raw_extraction_output)
+    return p && p.archiveId === aid
+  })
+}
+
 export function findDuplicateResearchRuleDraft(
   list: RuleCandidateDraft[],
   jobId: string,
