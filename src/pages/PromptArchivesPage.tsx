@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PromptArchive } from '../domain/models'
+import { LibraryContextSummary } from '../components/LibraryContextSummary'
 import {
   promptArchiveRepo,
   refinementDraftRepo,
@@ -22,6 +23,7 @@ export function PromptArchivesPage(props: {
   )
 
   const [editingId, setEditingId] = useState<string | null>(null)
+  const guardNewEditorIdRef = useRef<string | null>(null)
   const [titleQ, setTitleQ] = useState('')
   const [categoryQ, setCategoryQ] = useState('')
   const [tagQ, setTagQ] = useState('')
@@ -30,6 +32,37 @@ export function PromptArchivesPage(props: {
     if (!editingId) return null
     return items.find((x) => x.id === editingId) ?? null
   }, [editingId, items])
+
+  useEffect(() => {
+    const guard = guardNewEditorIdRef.current
+    if (guard && editingId === guard && items.some((x) => x.id === guard)) {
+      return
+    }
+    if (guard && (editingId !== guard || !items.some((x) => x.id === guard))) {
+      guardNewEditorIdRef.current = null
+    }
+    if (items.length === 0) {
+      setEditingId(null)
+      return
+    }
+    if (editingId === null) {
+      setEditingId(items[0].id)
+      return
+    }
+    const exists = items.some((x) => x.id === editingId)
+    if (!exists) setEditingId(items[0].id)
+  }, [items, editingId])
+
+  const modeDescription = useMemo(() => {
+    if (items.length === 0) return '当前模式：新建（库为空，可点击「新建档案」）'
+    if (!editing) return '当前模式：正在同步编辑器…'
+    return `当前模式：编辑「${editing.title || '(无标题)'}」`
+  }, [items.length, editing])
+
+  const listHint =
+    items.length > 1 && editing
+      ? `提示：若过滤后列表变化，仍可在左侧点「编辑」切换（全库共 ${items.length} 条）。`
+      : undefined
 
   const filtered = useMemo(() => {
     const t = titleQ.trim().toLowerCase()
@@ -48,8 +81,14 @@ export function PromptArchivesPage(props: {
 
   const startCreate = () => {
     const created = promptArchiveRepo.createEmpty()
+    guardNewEditorIdRef.current = created.id
     setItems((prev) => [created, ...prev])
     setEditingId(created.id)
+  }
+
+  const startEditArchive = (id: string) => {
+    guardNewEditorIdRef.current = null
+    setEditingId(id)
   }
 
   const remove = (id: string) => {
@@ -76,6 +115,13 @@ export function PromptArchivesPage(props: {
 
   return (
     <div className="space-y-6">
+      <LibraryContextSummary
+        title="Prompt 档案库（PromptArchive）"
+        storageKey={promptArchiveRepo.storageKey}
+        totalCount={items.length}
+        modeDescription={modeDescription}
+        hint={listHint}
+      />
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="text-lg font-semibold">Prompt 档案库</div>
@@ -188,7 +234,7 @@ export function PromptArchivesPage(props: {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setEditingId(it.id)}
+                      onClick={() => startEditArchive(it.id)}
                       className="rounded-md border border-white/10 bg-white/5 px-2 py-1 text-white/80 hover:bg-white/10"
                     >
                       编辑

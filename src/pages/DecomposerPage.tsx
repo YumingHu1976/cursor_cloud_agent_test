@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { DecompositionFieldSource, DecompositionResult } from '../domain/models'
+import { LibraryContextSummary } from '../components/LibraryContextSummary'
 import { decompositionRepo } from '../storage/repos'
 import { useLocalStorageJsonState } from '../storage/useLocalStorageJsonState'
 
@@ -20,6 +21,25 @@ export function DecomposerPage(props: { onBackToForge: () => void }) {
     if (!activeId) return null
     return results.find((x) => x.id === activeId) ?? null
   }, [activeId, results])
+
+  // 无「新建条目」与编辑 id 的竞争：拆解按钮在 runDecompose 内直接指定 activeId。
+  useEffect(() => {
+    if (results.length === 0) {
+      setActiveId(null)
+      return
+    }
+    if (activeId === null) {
+      setActiveId(results[0].id)
+      return
+    }
+    if (!results.some((x) => x.id === activeId)) setActiveId(results[0].id)
+  }, [results, activeId])
+
+  const decomposerModeDescription = useMemo(() => {
+    if (results.length === 0) return '当前模式：尚无拆解结果（输入故事文本后点「拆解」生成首条）'
+    if (!active) return '当前模式：正在同步结果视图…'
+    return `当前模式：查看拆解结果 id=${active.id.slice(0, 8)}…`
+  }, [results.length, active])
 
   const referencePrompt = useMemo(() => {
     if (draft.referencePrompt) return draft.referencePrompt
@@ -44,6 +64,17 @@ export function DecomposerPage(props: { onBackToForge: () => void }) {
 
   return (
     <div className="space-y-6">
+      <LibraryContextSummary
+        title="内容拆解器（DecompositionResult）"
+        storageKey={`${decompositionRepo.storageKey} · 草稿 ${decompositionRepo.draftStorageKey}`}
+        totalCount={results.length}
+        modeDescription={decomposerModeDescription}
+        hint={
+          results.length > 1
+            ? `提示：拆解结果与 Prompt 档案库无自动关联；全库共 ${results.length} 条结果，可在下方列表切换。`
+            : undefined
+        }
+      />
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="text-lg font-semibold">内容拆解器（DecompositionResult）</div>

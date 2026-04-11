@@ -35,6 +35,9 @@ export type PromptBlock = {
   content: string
 }
 
+/** 正式资产上记录的「由哪类候选升格」类型（程序可读） */
+export type PromotedFromCandidateType = 'rule_candidate_draft' | 'template_candidate_draft'
+
 export type PromptTemplate = {
   id: string
   name: string
@@ -44,6 +47,12 @@ export type PromptTemplate = {
   /** 默认叠加规则（弱关联，可为空） */
   default_rule_ids?: string[]
   structure_blocks: PromptBlock[]
+  /** 候选升格谱系（结构化，便于去重与总览） */
+  promoted_from_candidate_draft_id?: string
+  promoted_from_candidate_type?: PromotedFromCandidateType
+  promoted_at?: ISODateString
+  source_research_job_id?: string
+  source_research_run_id?: string
   created_at: ISODateString
   updated_at: ISODateString
 }
@@ -74,6 +83,12 @@ export type ForgeRule = {
   rationale: string
   risks: string
   default_enabled: boolean
+  /** 候选升格谱系（结构化，便于去重与总览） */
+  promoted_from_candidate_draft_id?: string
+  promoted_from_candidate_type?: PromotedFromCandidateType
+  promoted_at?: ISODateString
+  source_research_job_id?: string
+  source_research_run_id?: string
   created_at: ISODateString
   updated_at: ISODateString
 }
@@ -153,7 +168,14 @@ export type DimensionRefinement = {
   updated_at: ISODateString
 }
 
-export type DraftStatus = 'draft' | 'curated' | 'rejected'
+/**
+ * 候选层统一状态（最小扩展）：
+ * - draft：待处理
+ * - curated：已采纳（可进入显式升格）
+ * - rejected：已废弃
+ * - promoted：已升格为正式规则/模板（选题候选无正式库时一般不用此值）
+ */
+export type DraftStatus = 'draft' | 'curated' | 'rejected' | 'promoted'
 
 /** 规则候选草案：中间层，不直接写入 ForgeRule */
 export type RuleCandidateDraft = {
@@ -170,6 +192,8 @@ export type RuleCandidateDraft = {
   /** 必须保留：本次草案抽取的原始模型输出 */
   raw_extraction_output: string
   status: DraftStatus
+  /** 升格后的正式 ForgeRule id（与正式侧 promoted_from 对查） */
+  promoted_to_formal_id?: string
   created_at: ISODateString
   updated_at: ISODateString
 }
@@ -188,6 +212,31 @@ export type TemplateCandidateDraft = {
   evidence_archive_ids: string[]
   /** 必须保留：本次草案抽取的原始模型输出 */
   raw_extraction_output: string
+  status: DraftStatus
+  /** 升格后的正式 PromptTemplate id */
+  promoted_to_formal_id?: string
+  created_at: ISODateString
+  updated_at: ISODateString
+}
+
+/**
+ * 研究选题候选：由定时研究 run **手动写入**本地候选层；OpenClaw 仍为真源。
+ * 非正式资产，不入 ForgeRule / PromptArchive 等正式库。
+ */
+export type ResearchTopicCandidateDraft = {
+  id: string
+  title: string
+  summary: string
+  keywords?: string[]
+  source_job_id: string
+  source_job_name: string
+  source_run_id: string
+  /** run 开始/结束时间（以接口可得字段为准） */
+  source_run_at: string | null
+  /** 用于列表与总览展示的短摘录 */
+  source_excerpt: string
+  /** 原始 run.summary 全文（证据） */
+  raw_research_text: string
   status: DraftStatus
   created_at: ISODateString
   updated_at: ISODateString

@@ -1,4 +1,28 @@
 import { useEffect, useMemo, useState } from 'react'
+import type {
+  ResearchTopicCandidateDraft,
+  RuleCandidateDraft,
+  TemplateCandidateDraft,
+} from '../domain/models'
+import {
+  researchTopicCandidateDraftRepo,
+  ruleCandidateDraftRepo,
+  templateCandidateDraftRepo,
+} from '../storage/repos'
+import { useLocalStorageJsonState } from '../storage/useLocalStorageJsonState'
+import {
+  buildResearchTopicCandidateDraft,
+  buildRuleCandidateDraftFromResearch,
+  buildTemplateCandidateDraftFromResearch,
+} from '../services/research/researchCandidateIngest'
+import {
+  findDuplicateResearchRuleDraft,
+  findDuplicateResearchTemplateDraft,
+  findDuplicateResearchTopicDraft,
+  readResearchTopicCandidateDraftsFromStorage,
+  readRuleCandidateDraftsFromStorage,
+  readTemplateCandidateDraftsFromStorage,
+} from '../lib/researchCandidateDedupe'
 import {
   createJob,
   cronStatus,
@@ -10,6 +34,23 @@ import {
   type ResearchJob,
   type ResearchRunItem,
 } from '../services/research/client'
+
+/** 用于将 runs 统一为「最新在前」，避免依赖上游数组顺序假设。 */
+function runSortKeyMs(r: ResearchRunItem): number {
+  const s = r.startedAt || r.finishedAt || ''
+  if (!s) return 0
+  const t = Date.parse(s)
+  return Number.isFinite(t) ? t : 0
+}
+
+function sortRunsLatestFirst(list: ResearchRunItem[]): ResearchRunItem[] {
+  return [...list].sort((a, b) => {
+    const da = runSortKeyMs(a)
+    const db = runSortKeyMs(b)
+    if (db !== da) return db - da
+    return String(b.runId || '').localeCompare(String(a.runId || ''))
+  })
+}
 
 function mapAdminRunRow(x: unknown): ResearchRunItem {
   const r = x && typeof x === 'object' ? (x as Record<string, unknown>) : {}
@@ -43,7 +84,12 @@ function mapAdminRunRow(x: unknown): ResearchRunItem {
   }
 }
 
-export function ResearchJobsPage(props: { onBackToForge: () => void }) {
+export function ResearchJobsPage(props: {
+  onBackToForge: () => void
+  onOpenAssets?: () => void
+  onOpenDimensionRefinement?: () => void
+  onOpenResearchTopicCandidates?: () => void
+}) {
   const [loading, setLoading] = useState(false)
   const [items, setItems] = useState<ResearchJob[]>([])
   const [selectedId, setSelectedId] = useState<string>('')
@@ -55,19 +101,58 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
   const [runsLoading, setRunsLoading] = useState(false)
   const [runs, setRuns] = useState<ResearchRunItem[]>([])
   const [runsNote, setRunsNote] = useState<string>('')
+  const [runSubmittingId, setRunSubmittingId] = useState<string | null>(null)
+  const [selectedRunId, setSelectedRunId] = useState<string>('')
+
+  const [, setRuleDrafts] = useLocalStorageJsonState<RuleCandidateDraft[]>(
+    ruleCandidateDraftRepo.storageKey,
+    [],
+  )
+  const [, setTemplateDrafts] = useLocalStorageJsonState<TemplateCandidateDraft[]>(
+    templateCandidateDraftRepo.storageKey,
+    [],
+  )
+  const [, setTopicDrafts] = useLocalStorageJsonState<ResearchTopicCandidateDraft[]>(
+    researchTopicCandidateDraftRepo.storageKey,
+    [],
+  )
+
+  const runsSorted = useMemo(() => sortRunsLatestFirst(runs), [runs])
+
+  useEffect(() => {
+    if (!runsSorted.length) {
+      setSelectedRunId('')
+      return
+    }
+    const exists = runsSorted.some((r) => r.runId === selectedRunId)
+    if (!selectedRunId || !exists) {
+      setSelectedRunId(runsSorted[0]?.runId || '')
+    }
+  }, [runsSorted, selectedRunId])
+
+  const activeRun = useMemo(
+    () => runsSorted.find((r) => r.runId === selectedRunId) || null,
+    [runsSorted, selectedRunId],
+  )
+
+  const canManualIngest = Boolean(
+    selected && activeRun?.runId && String(activeRun.summary || '').trim().length > 0,
+  )
 
   const latestRunFromList = useMemo(() => {
-    const row = runs[0]
+    const row = runsSorted[0]
     if (!row || !row.runId) return null
+    const at = row.startedAt || row.finishedAt || '-'
     return {
       lastRunId: row.runId,
-      lastRunAt: row.startedAt || '-',
+      lastRunAt: at,
       lastRunStatus: row.status || '-',
     }
-  }, [runs])
+  }, [runsSorted])
 
   const [err, setErr] = useState<string>('')
   const [note, setNote] = useState<string>('')
+  const [followUp, setFollowUp] = useState<null | 'rule' | 'template' | 'topic'>(null)
 
   const [createOpen, setCreateOpen] = useState(false)
   const [name, setName] = useState('AI 产品与战略研究（按小时）')
@@ -75,10 +160,77 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
   const [scheduleValue, setScheduleValue] = useState('0 * * * *')
   const [timezone, setTimezone] = useState('Asia/Shanghai')
 
+  function ingestResearchTopic() {
+    if (!selected || !activeRun || !canManualIngest) return
+    const dup = findDuplicateResearchTopicDraft(
+      readResearchTopicCandidateDraftsFromStorage(),
+      selected.id,
+      activeRun.runId,
+    )
+    if (dup) {
+      setErr('')
+      setFollowUp(null)
+      setNote('该研究 run 的选题候选已存在。')
+      return
+    }
+    const row = buildResearchTopicCandidateDraft(selected, activeRun)
+    setTopicDrafts((prev) => [row, ...researchTopicCandidateDraftRepo.normalizeList(prev)])
+    setErr('')
+    setFollowUp('topic')
+    setNote(
+      `已写入本地 ResearchTopicCandidateDraft（id=${row.id}）。OpenClaw 仍为真源；可在「研究选题候选」页或资产总览查看来源 job/run。`,
+    )
+  }
+
+  function ingestRuleDraft() {
+    if (!selected || !activeRun || !canManualIngest) return
+    const dup = findDuplicateResearchRuleDraft(
+      readRuleCandidateDraftsFromStorage(),
+      selected.id,
+      activeRun.runId,
+    )
+    if (dup) {
+      setErr('')
+      setFollowUp(null)
+      setNote('该研究 run 的规则候选已存在。')
+      return
+    }
+    const row = buildRuleCandidateDraftFromResearch(selected, activeRun)
+    setRuleDrafts((prev) => [row, ...ruleCandidateDraftRepo.normalizeList(prev)])
+    setErr('')
+    setFollowUp('rule')
+    setNote(
+      `已写入本地 RuleCandidateDraft（id=${row.id}）。source_refinement_id 为研究手动占位；可在单维提炼台继续精修。`,
+    )
+  }
+
+  function ingestTemplateDraft() {
+    if (!selected || !activeRun || !canManualIngest) return
+    const dup = findDuplicateResearchTemplateDraft(
+      readTemplateCandidateDraftsFromStorage(),
+      selected.id,
+      activeRun.runId,
+    )
+    if (dup) {
+      setErr('')
+      setFollowUp(null)
+      setNote('该研究 run 的模板候选已存在。')
+      return
+    }
+    const row = buildTemplateCandidateDraftFromResearch(selected, activeRun)
+    setTemplateDrafts((prev) => [row, ...templateCandidateDraftRepo.normalizeList(prev)])
+    setErr('')
+    setFollowUp('template')
+    setNote(
+      `已写入本地 TemplateCandidateDraft（id=${row.id}）。可在单维提炼台继续精修模板草案。`,
+    )
+  }
+
   async function refresh() {
     setLoading(true)
     setErr('')
     setNote('')
+    setFollowUp(null)
     try {
       const r = await listJobs()
       if (!r.ok) {
@@ -98,6 +250,7 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
   async function onCronStatus() {
     setErr('')
     setNote('')
+    setFollowUp(null)
     const r = await cronStatus()
     if (!r.ok) return setErr(`Cron 状态失败：${r.error.code}: ${r.error.message}`)
     setErr('')
@@ -113,8 +266,9 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
 
   async function refreshRuns(jobId: string) {
     if (!jobId) return
+    // 新一轮拉取前先清掉顶部历史错误，避免「已成功但仍红字」的错觉；不在请求前清空 runs，减少闪烁。
+    setErr('')
     setRunsLoading(true)
-    setRuns([])
     setRunsNote('')
     try {
       const r = await listRuns(jobId, 10)
@@ -144,6 +298,7 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
   async function onCreate() {
     setErr('')
     setNote('')
+    setFollowUp(null)
     const r = await createJob({ name, scheduleType, scheduleValue, timezone })
     if (!r.ok) return setErr(`创建任务失败：${r.error.code}: ${r.error.message}`)
     setNote(r.data.note || '已创建。')
@@ -153,6 +308,8 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
 
   async function onToggleEnabled(job: ResearchJob) {
     setErr('')
+    setNote('')
+    setFollowUp(null)
     const r = await patchJob(job.id, { enabled: !job.enabled })
     if (!r.ok) return setErr(`更新任务失败：${r.error.code}: ${r.error.message}`)
     await refresh()
@@ -160,29 +317,51 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
 
   async function onRun(job: ResearchJob) {
     setErr('')
-    setNote('')
-    const r = await runJob(job.id)
-    if (!r.ok) return setErr(`手动运行失败：${r.error.code}: ${r.error.message}`)
-    const triggered = Boolean(r.data.triggered)
-    const accepted = Boolean(r.data.accepted)
-    const upstreamOk = Boolean(r.data.upstreamOk)
-    if (triggered || accepted || upstreamOk) {
+    setFollowUp(null)
+    setNote('正在提交手动运行…')
+    setRunSubmittingId(job.id)
+    try {
+      const r = await runJob(job.id)
+      if (!r.ok) {
+        setNote('')
+        setFollowUp(null)
+        setErr(`手动运行失败：${r.error.code}: ${r.error.message}`)
+        return
+      }
       setErr('')
+      const triggered = Boolean(r.data.triggered)
+      const accepted = Boolean(r.data.accepted)
+      const upstreamOk = Boolean(r.data.upstreamOk)
+      const rid = String(r.data.runId || '').trim()
+      const bits = [
+        `triggered=${triggered}`,
+        `accepted=${accepted}`,
+        `upstreamOk=${upstreamOk}`,
+        rid ? `runId=${rid}` : null,
+      ].filter(Boolean)
+      setNote(
+        triggered || accepted || upstreamOk
+          ? `已受理（${bits.join(' · ')}）。约 1.5 秒后自动刷新 runs 与任务列表…`
+          : `调用已返回（${bits.join(' · ')}）。约 1.5 秒后仍会尝试刷新 runs；若仍无新 run 请点「刷新 runs」。`,
+      )
+      await refresh()
+      window.setTimeout(() => {
+        void (async () => {
+          await refreshRuns(job.id)
+          await refresh()
+          setErr('')
+          setNote('runs 与任务列表已自动刷新。')
+        })()
+      }, 1500)
+    } finally {
+      setRunSubmittingId(null)
     }
-    if (triggered) {
-      setNote('已触发（运行已受理）。约 1.5 秒后自动刷新 runs…')
-    } else {
-      setNote('调用已返回，但未确认受理（请点「刷新 runs」或检查 upstream）。')
-    }
-    await refresh()
-    window.setTimeout(() => {
-      void refreshRuns(job.id)
-    }, 1500)
   }
 
   async function onDelete(job: ResearchJob) {
     setErr('')
     setNote('')
+    setFollowUp(null)
     const r = await deleteJob(job.id)
     if (!r.ok) return setErr(`删除任务失败：${r.error.code}: ${r.error.message}`)
     setNote('已删除。')
@@ -232,10 +411,41 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
         </div>
       </div>
 
-      {(err || note) && (
+      {(err || note || (!err && followUp)) && (
         <div className="rounded-xl border border-white/10 bg-black/30 p-4 text-sm">
           {err && <div className="text-red-300">{err}</div>}
           {note && <div className="text-emerald-200">{note}</div>}
+          {!err && followUp && (
+            <div className="mt-3 flex flex-wrap gap-2 border-t border-white/10 pt-3">
+              {followUp === 'rule' && props.onOpenDimensionRefinement && (
+                <button
+                  type="button"
+                  onClick={() => props.onOpenDimensionRefinement?.()}
+                  className="rounded-lg border border-cyan-400/30 bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25"
+                >
+                  前往单维提炼台查看规则草案
+                </button>
+              )}
+              {followUp === 'template' && props.onOpenDimensionRefinement && (
+                <button
+                  type="button"
+                  onClick={() => props.onOpenDimensionRefinement?.()}
+                  className="rounded-lg border border-cyan-400/30 bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25"
+                >
+                  前往单维提炼台查看模板草案
+                </button>
+              )}
+              {followUp === 'topic' && props.onOpenResearchTopicCandidates && (
+                <button
+                  type="button"
+                  onClick={() => props.onOpenResearchTopicCandidates?.()}
+                  className="rounded-lg border border-cyan-400/30 bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25"
+                >
+                  前往选题候选页查看
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -375,10 +585,11 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
                     </button>
                     <button
                       type="button"
-                      className="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/15"
+                      className="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={() => onRun(selected)}
+                      disabled={runSubmittingId === selected.id}
                     >
-                      手动运行一次
+                      {runSubmittingId === selected.id ? '提交中…' : '手动运行一次'}
                     </button>
                     <button
                       type="button"
@@ -397,15 +608,15 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
                   <Field label="schedule" value={`${selected.scheduleType}:${selected.scheduleValue}`} />
                   <Field label="timezone" value={selected.timezone} />
                   <Field
-                    label="lastRunId"
+                    label="lastRunId（runs 最新优先）"
                     value={latestRunFromList ? latestRunFromList.lastRunId : selected.lastRunId || '-'}
                   />
                   <Field
-                    label="lastRunAt"
+                    label="lastRunAt（runs 最新优先）"
                     value={latestRunFromList ? latestRunFromList.lastRunAt : selected.lastRunAt || '-'}
                   />
                   <Field
-                    label="lastRunStatus"
+                    label="lastRunStatus（runs 最新优先）"
                     value={
                       latestRunFromList ? latestRunFromList.lastRunStatus : selected.lastRunStatus || '-'
                     }
@@ -426,6 +637,70 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
                   </button>
                 </div>
                 {runsNote && <div className="mt-2 text-xs text-white/60">{runsNote}</div>}
+
+                <div className="mt-4 rounded-lg border border-white/10 bg-black/25 p-3">
+                  <div className="text-xs font-semibold text-white/85">手动写入本地候选（非自动）</div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-white/50">
+                    以当前<strong>选中 run</strong>的 <code className="text-white/70">summary</code>{' '}
+                    为输入；写入 localStorage 候选层并保留 job/run 证据。无 summary 文本时不可写入候选。
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={!canManualIngest}
+                      onClick={ingestResearchTopic}
+                      className="rounded-md border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      生成选题候选
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canManualIngest}
+                      onClick={ingestRuleDraft}
+                      className="rounded-md border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      生成规则候选
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canManualIngest}
+                      onClick={ingestTemplateDraft}
+                      className="rounded-md border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      生成模板候选
+                    </button>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
+                    {props.onOpenAssets && (
+                      <button
+                        type="button"
+                        onClick={props.onOpenAssets}
+                        className="text-cyan-200/90 underline decoration-cyan-500/40 hover:text-cyan-100"
+                      >
+                        打开资产总览
+                      </button>
+                    )}
+                    {props.onOpenDimensionRefinement && (
+                      <button
+                        type="button"
+                        onClick={props.onOpenDimensionRefinement}
+                        className="text-cyan-200/90 underline decoration-cyan-500/40 hover:text-cyan-100"
+                      >
+                        打开单维提炼台（规则/模板草案）
+                      </button>
+                    )}
+                    {props.onOpenResearchTopicCandidates && (
+                      <button
+                        type="button"
+                        onClick={props.onOpenResearchTopicCandidates}
+                        className="text-cyan-200/90 underline decoration-cyan-500/40 hover:text-cyan-100"
+                      >
+                        打开研究选题候选页
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 <div className="mt-3 space-y-2">
                   {runsLoading && (
                     <div className="text-sm text-white/60">加载中…</div>
@@ -435,10 +710,17 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
                       暂无可展示的 runs（或 OpenClaw 输出暂不可结构化解析）。
                     </div>
                   )}
-                  {runs.map((r, idx) => (
-                    <div
+                  {runsSorted.map((r, idx) => (
+                    <button
                       key={r.runId || `run-${idx}`}
-                      className="rounded-lg border border-white/10 bg-black/20 p-3"
+                      type="button"
+                      onClick={() => setSelectedRunId(r.runId)}
+                      className={[
+                        'w-full rounded-lg border p-3 text-left transition',
+                        r.runId && r.runId === selectedRunId
+                          ? 'border-cyan-400/35 bg-cyan-500/10'
+                          : 'border-white/10 bg-black/20 hover:bg-black/30',
+                      ].join(' ')}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="text-sm font-semibold">{r.runId || '(no id)'}</div>
@@ -457,7 +739,7 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
                           {r.summary}
                         </div>
                       )}
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>

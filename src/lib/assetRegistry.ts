@@ -1,0 +1,275 @@
+import type { TopNavItemId } from '../components/TopNav'
+import {
+  agentProfileRepo,
+  decompositionRepo,
+  dimensionRefinementRepo,
+  forgeRuleRepo,
+  promptArchiveDecompositionRepo,
+  promptArchiveRepo,
+  promptTemplateRepo,
+  refinementDraftRepo,
+  researchTopicCandidateDraftRepo,
+  ruleCandidateDraftRepo,
+  selectedIdsRepo,
+  templateCandidateDraftRepo,
+} from '../storage/repos'
+
+/** 与页面常量一致（非 repo 的裸 key） */
+export const LATEST_ASSEMBLED_PROMPT_KEY = 'storyforge.latestAssembledPrompt.v1'
+export const LLM_PLAYGROUND_DRAFT_KEY = 'storyforge.llmPlaygroundDraft.v1'
+
+export type AssetTier = 'formal' | 'draft' | 'ephemeral' | 'external'
+
+export type AssetClosureLabel = '是' | '否' | '部分'
+
+export type AssetCountKind =
+  | 'array'
+  | 'selected-ids-object'
+  | 'refinement-draft-object'
+  | 'string-exists'
+  | 'playground-draft-object'
+  | 'external-research'
+
+export type AssetRegistryEntry = {
+  id: string
+  /** 表格展示用短名 */
+  name: string
+  /** 资产类别（表格列） */
+  category: string
+  tier: AssetTier
+  tierLabel: string
+  storageLocation: string
+  navTarget: TopNavItemId
+  entryLabel: string
+  purpose: string
+  closure: AssetClosureLabel
+  countKind: AssetCountKind
+  /** 用于 array / object / string 型；external 可忽略 */
+  storageKey?: string
+}
+
+export const ASSET_REGISTRY: AssetRegistryEntry[] = [
+  {
+    id: 'agent_profile',
+    name: 'AgentProfile',
+    category: '身份模板',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: agentProfileRepo.storageKey,
+    navTarget: 'agentProfiles',
+    entryLabel: '身份模板库',
+    purpose: '锻造台组装身份段；可解析原始 prompt 预填',
+    closure: '是',
+    countKind: 'array',
+    storageKey: agentProfileRepo.storageKey,
+  },
+  {
+    id: 'prompt_template',
+    name: 'PromptTemplate',
+    category: '结构模板',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: promptTemplateRepo.storageKey,
+    navTarget: 'promptTemplates',
+    entryLabel: 'Prompt 模板库',
+    purpose: '结构块装配；锻造台消费 structure_blocks（default_rule_ids/agent_profile_id 未参与组装）',
+    closure: '部分',
+    countKind: 'array',
+    storageKey: promptTemplateRepo.storageKey,
+  },
+  {
+    id: 'forge_rule',
+    name: 'ForgeRule',
+    category: '规则/经验',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: forgeRuleRepo.storageKey,
+    navTarget: 'forgeRules',
+    entryLabel: '规则/经验库',
+    purpose: '锻造台勾选启用后注入 Prompt',
+    closure: '是',
+    countKind: 'array',
+    storageKey: forgeRuleRepo.storageKey,
+  },
+  {
+    id: 'prompt_archive',
+    name: 'PromptArchive',
+    category: '原始档案',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: promptArchiveRepo.storageKey,
+    navTarget: 'promptArchives',
+    entryLabel: 'Prompt 档案库',
+    purpose: '归档原文；参与单维提炼选集',
+    closure: '是',
+    countKind: 'array',
+    storageKey: promptArchiveRepo.storageKey,
+  },
+  {
+    id: 'prompt_archive_decomposition',
+    name: 'PromptArchiveDecomposition',
+    category: '档案拆解',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: promptArchiveDecompositionRepo.storageKey,
+    navTarget: 'promptArchives',
+    entryLabel: 'Prompt 档案库（详情拆解）',
+    purpose: '档案详情页拆解结果；供单维提炼上下文',
+    closure: '是',
+    countKind: 'array',
+    storageKey: promptArchiveDecompositionRepo.storageKey,
+  },
+  {
+    id: 'dimension_refinement',
+    name: 'DimensionRefinement',
+    category: '单维提炼',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: dimensionRefinementRepo.storageKey,
+    navTarget: 'dimensionRefinement',
+    entryLabel: '单维提炼台',
+    purpose: '多档案单维提炼归档',
+    closure: '是',
+    countKind: 'array',
+    storageKey: dimensionRefinementRepo.storageKey,
+  },
+  {
+    id: 'decomposition_result',
+    name: 'DecompositionResult',
+    category: '内容拆解',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: decompositionRepo.storageKey,
+    navTarget: 'decomposer',
+    entryLabel: '内容拆解器',
+    purpose: '故事文本结构化拆解（与档案链无自动衔接）',
+    closure: '部分',
+    countKind: 'array',
+    storageKey: decompositionRepo.storageKey,
+  },
+  {
+    id: 'rule_candidate_draft',
+    name: 'RuleCandidateDraft',
+    category: '规则草案',
+    tier: 'draft',
+    tierLabel: '草案',
+    storageLocation: ruleCandidateDraftRepo.storageKey,
+    navTarget: 'dimensionRefinement',
+    entryLabel: '单维提炼台（草案区）',
+    purpose: '从提炼归档抽取；已采纳后可在提炼台显式升格为 ForgeRule；亦可从研究页手动写入候选',
+    closure: '是',
+    countKind: 'array',
+    storageKey: ruleCandidateDraftRepo.storageKey,
+  },
+  {
+    id: 'template_candidate_draft',
+    name: 'TemplateCandidateDraft',
+    category: '模板草案',
+    tier: 'draft',
+    tierLabel: '草案',
+    storageLocation: templateCandidateDraftRepo.storageKey,
+    navTarget: 'dimensionRefinement',
+    entryLabel: '单维提炼台（草案区）',
+    purpose: '从提炼归档抽取；已采纳后可在提炼台显式升格为 PromptTemplate；亦可从研究页手动写入候选',
+    closure: '是',
+    countKind: 'array',
+    storageKey: templateCandidateDraftRepo.storageKey,
+  },
+  {
+    id: 'research_topic_candidate_draft',
+    name: 'ResearchTopicCandidateDraft',
+    category: '研究选题候选',
+    tier: 'draft',
+    tierLabel: '草案',
+    storageLocation: researchTopicCandidateDraftRepo.storageKey,
+    navTarget: 'researchTopicCandidates',
+    entryLabel: '研究选题候选页',
+    purpose: '定时研究 run 手动写入本地候选；保留 job/run 证据；非正式资产',
+    closure: '部分',
+    countKind: 'array',
+    storageKey: researchTopicCandidateDraftRepo.storageKey,
+  },
+  {
+    id: 'selected_ids',
+    name: 'selectedIds（锻造选择态）',
+    category: '组装选择',
+    tier: 'ephemeral',
+    tierLabel: '页面态',
+    storageLocation: selectedIdsRepo.storageKey,
+    navTarget: 'forge',
+    entryLabel: 'Prompt 锻造台',
+    purpose: '当前选中的 AgentProfile / PromptTemplate / 启用规则 id',
+    closure: '部分',
+    countKind: 'selected-ids-object',
+    storageKey: selectedIdsRepo.storageKey,
+  },
+  {
+    id: 'latest_assembled_prompt',
+    name: 'latestAssembledPrompt',
+    category: '组装缓存',
+    tier: 'ephemeral',
+    tierLabel: '页面态',
+    storageLocation: LATEST_ASSEMBLED_PROMPT_KEY,
+    navTarget: 'forge',
+    entryLabel: 'Prompt 锻造台 → 送入测试台/拆解器',
+    purpose: '最近一次组装全文，供拆解器/测试台默认引用',
+    closure: '部分',
+    countKind: 'string-exists',
+    storageKey: LATEST_ASSEMBLED_PROMPT_KEY,
+  },
+  {
+    id: 'refinement_draft',
+    name: 'RefinementDraftV1',
+    category: '提炼选集',
+    tier: 'ephemeral',
+    tierLabel: '页面态',
+    storageLocation: refinementDraftRepo.storageKey,
+    navTarget: 'dimensionRefinement',
+    entryLabel: '档案库 / 单维提炼台',
+    purpose: '跨页传递已选档案 id 列表',
+    closure: '部分',
+    countKind: 'refinement-draft-object',
+    storageKey: refinementDraftRepo.storageKey,
+  },
+  {
+    id: 'playground_draft',
+    name: 'PlaygroundDraft',
+    category: 'LLM 测试台',
+    tier: 'ephemeral',
+    tierLabel: '页面态',
+    storageLocation: LLM_PLAYGROUND_DRAFT_KEY,
+    navTarget: 'llmPlayground',
+    entryLabel: 'LLM 测试台',
+    purpose: '模型配置与输入草稿；拆解结果为内存态未入库',
+    closure: '部分',
+    countKind: 'playground-draft-object',
+    storageKey: LLM_PLAYGROUND_DRAFT_KEY,
+  },
+  {
+    id: 'decomposer_draft',
+    name: 'Decomposer 输入草稿',
+    category: '拆解器草稿',
+    tier: 'ephemeral',
+    tierLabel: '页面态',
+    storageLocation: decompositionRepo.draftStorageKey,
+    navTarget: 'decomposer',
+    entryLabel: '内容拆解器',
+    purpose: '故事文本与参考 Prompt 输入草稿',
+    closure: '部分',
+    countKind: 'playground-draft-object',
+    storageKey: decompositionRepo.draftStorageKey,
+  },
+  {
+    id: 'research_job',
+    name: 'ResearchJob',
+    category: '定时研究',
+    tier: 'external',
+    tierLabel: '外部真源',
+    storageLocation: 'OpenClaw Admin / Cron（非 localStorage）',
+    navTarget: 'research',
+    entryLabel: '定时研究',
+    purpose: '定时资讯研究任务与 runs 展示',
+    closure: '否',
+    countKind: 'external-research',
+  },
+]

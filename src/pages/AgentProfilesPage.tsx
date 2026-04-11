@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentProfile } from '../domain/models'
+import { LibraryContextSummary } from '../components/LibraryContextSummary'
 import { agentProfileRepo, selectedIdsRepo } from '../storage/repos'
 import { useLocalStorageJsonState } from '../storage/useLocalStorageJsonState'
 import { chat } from '../services/llm/client'
@@ -32,19 +33,56 @@ export function AgentProfilesPage(props: { onBackToForge: () => void }) {
   )
 
   const [editingId, setEditingId] = useState<string | null>(null)
+  /** 新建后立即打开的条目 id：避免自动选中 effect 在下一帧抢回旧的第一条 */
+  const guardNewEditorIdRef = useRef<string | null>(null)
 
   const editing = useMemo(() => {
     if (!editingId) return null
     return normalizedItems.find((x) => x.id === editingId) ?? null
   }, [editingId, normalizedItems])
 
+  useEffect(() => {
+    const guard = guardNewEditorIdRef.current
+    if (guard && editingId === guard && normalizedItems.some((x) => x.id === guard)) {
+      return
+    }
+    if (guard && (editingId !== guard || !normalizedItems.some((x) => x.id === guard))) {
+      guardNewEditorIdRef.current = null
+    }
+    if (normalizedItems.length === 0) {
+      setEditingId(null)
+      return
+    }
+    if (editingId === null) {
+      setEditingId(normalizedItems[0].id)
+      return
+    }
+    const exists = normalizedItems.some((x) => x.id === editingId)
+    if (!exists) setEditingId(normalizedItems[0].id)
+  }, [normalizedItems, editingId])
+
+  const modeDescription = useMemo(() => {
+    if (normalizedItems.length === 0) return '当前模式：新建（库为空，可点击「新建身份模板」）'
+    if (!editing) return '当前模式：正在同步编辑器…'
+    return `当前模式：编辑「${editing.name || '(未命名)'}」`
+  }, [normalizedItems.length, editing])
+
+  const listHint =
+    normalizedItems.length > 1 && editing
+      ? `提示：左侧列表可点「编辑」切换其它模板（共 ${normalizedItems.length} 条）。`
+      : undefined
+
   const startCreate = () => {
     const created = agentProfileRepo.createEmpty()
+    guardNewEditorIdRef.current = created.id
     setItems((prev) => [created, ...prev])
     setEditingId(created.id)
   }
 
-  const startEdit = (id: string) => setEditingId(id)
+  const startEdit = (id: string) => {
+    guardNewEditorIdRef.current = null
+    setEditingId(id)
+  }
 
   const remove = (id: string) => {
     setItems((prev) => prev.filter((x) => x.id !== id))
@@ -56,12 +94,20 @@ export function AgentProfilesPage(props: { onBackToForge: () => void }) {
   }
 
   const selectForForge = (id: string) => {
+    guardNewEditorIdRef.current = null
     setSelectedIds((prev: any) => ({ ...prev, agentProfileId: id }))
     props.onBackToForge()
   }
 
   return (
     <div className="space-y-6">
+      <LibraryContextSummary
+        title="身份模板库（AgentProfile）"
+        storageKey={agentProfileRepo.storageKey}
+        totalCount={normalizedItems.length}
+        modeDescription={modeDescription}
+        hint={listHint}
+      />
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="text-lg font-semibold">身份模板库（AgentProfile）</div>

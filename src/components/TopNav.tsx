@@ -1,10 +1,12 @@
 export type TopNavItemId =
   | 'forge'
+  | 'assets'
   | 'agentProfiles'
   | 'promptTemplates'
   | 'forgeRules'
   | 'mining'
   | 'research'
+  | 'researchTopicCandidates'
   | 'promptArchives'
   | 'dimensionRefinement'
   | 'llmPlayground'

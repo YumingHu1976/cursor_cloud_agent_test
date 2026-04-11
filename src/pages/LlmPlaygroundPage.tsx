@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import { LibraryContextSummary } from '../components/LibraryContextSummary'
+import { LLM_PLAYGROUND_DRAFT_KEY } from '../lib/assetRegistry'
 import { useLocalStorageJsonState } from '../storage/useLocalStorageJsonState'
 import { chat } from '../services/llm/client'
 import { defaultBailianConfig } from '../services/llm/providers'
@@ -15,7 +17,7 @@ import {
   promptTemplateDecomposePromptV1,
 } from '../services/promptDecomposeV1'
 
-const DRAFT_KEY = 'storyforge.llmPlaygroundDraft.v1'
+const DRAFT_KEY = LLM_PLAYGROUND_DRAFT_KEY
 const LATEST_ASSEMBLED_PROMPT_KEY = 'storyforge.latestAssembledPrompt.v1'
 
 type PlaygroundDraft = {
@@ -140,8 +142,20 @@ export function LlmPlaygroundPage(props: { onBackToForge: () => void }) {
     }
   }
 
+  const playgroundModeDescription = useMemo(
+    () =>
+      '当前模式：联通测试 + 拆解师调试（下方「拆解师 v1」解析结果为页面内存，不写入规则/模板/草案库）',
+    [],
+  )
+
   return (
     <div className="space-y-6">
+      <LibraryContextSummary
+        title="LLM 测试台（PlaygroundDraft + 临时拆解）"
+        storageKey={DRAFT_KEY}
+        inventoryLine="PlaygroundDraft：保存模型配置与输入；拆解师运行结果不入库。"
+        modeDescription={playgroundModeDescription}
+      />
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="text-lg font-semibold">LLM 测试台（百炼接入骨架）</div>

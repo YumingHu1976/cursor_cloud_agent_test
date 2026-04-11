@@ -1,0 +1,396 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { AssetRelationshipChains } from '../components/AssetRelationshipChains'
+import type { TopNavItemId } from '../components/TopNav'
+import { ASSET_REGISTRY } from '../lib/assetRegistry'
+import {
+  INSTANCE_CATALOG_IDS,
+  readAssetInstanceRows,
+  wireHintLabel,
+  type InstanceCatalogId,
+} from '../lib/readAssetInstances'
+import {
+  formatCountForEntry,
+  summarizeRegistryCounts,
+} from '../lib/readAssetOverviewCounts'
+import { listJobs } from '../services/research/client'
+import type { ResearchJob } from '../services/research/client'
+
+function tierBadgeClass(tier: string) {
+  if (tier === 'formal') return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-100'
+  if (tier === 'draft') return 'border-amber-500/30 bg-amber-500/10 text-amber-100'
+  if (tier === 'external') return 'border-violet-500/30 bg-violet-500/10 text-violet-100'
+  return 'border-sky-500/30 bg-sky-500/10 text-sky-100'
+}
+
+function isInstanceCatalogId(id: string): id is InstanceCatalogId {
+  return (INSTANCE_CATALOG_IDS as readonly string[]).includes(id)
+}
+
+function wireBadgeClass(w: string) {
+  if (w === 'ok') return 'border-emerald-500/30 text-emerald-100/90'
+  if (w === 'orphan') return 'border-rose-500/35 text-rose-100/90'
+  if (w === 'half-wired') return 'border-amber-500/35 text-amber-100/90'
+  return 'border-white/20 text-white/70'
+}
+
+function pickLatestRunJob(jobs: ResearchJob[]): ResearchJob | null {
+  let best: ResearchJob | null = null
+  for (const j of jobs) {
+    const t = j.lastRunAt
+    if (!t || !String(t).trim()) continue
+    if (!best || String(t) > String(best.lastRunAt || '')) best = j
+  }
+  return best
+}
+
+export function AssetsOverviewPage(props: {
+  onBackToForge: () => void
+  onNavigate: (id: TopNavItemId) => void
+}) {
+  const [tick, setTick] = useState(0)
+  const [researchJobs, setResearchJobs] = useState<ResearchJob[] | null>(null)
+  const [researchErr, setResearchErr] = useState(false)
+  const [expandedInstance, setExpandedInstance] = useState<InstanceCatalogId | null>(null)
+
+  const refreshLocal = useCallback(() => {
+    setTick((x) => x + 1)
+  }, [])
+
+  useEffect(() => {
+    refreshLocal()
+  }, [refreshLocal])
+
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'visible') refreshLocal()
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
+  }, [refreshLocal])
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      const r = await listJobs()
+      if (cancelled) return
+      if (r.ok) {
+        setResearchJobs(r.data.items)
+        setResearchErr(false)
+      } else {
+        setResearchJobs(null)
+        setResearchErr(true)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [tick])
+
+  const researchN = researchJobs?.length ?? null
+
+  const researchLatest = useMemo(() => {
+    if (!researchJobs || researchJobs.length === 0) return null
+    return pickLatestRunJob(researchJobs)
+  }, [researchJobs])
+
+  const instanceRows = useMemo(() => {
+    if (!expandedInstance) return []
+    return readAssetInstanceRows(expandedInstance)
+  }, [expandedInstance, tick])
+
+  const rows = useMemo(() => {
+    return ASSET_REGISTRY.map((e) => {
+      let count = formatCountForEntry(e)
+      if (e.id === 'research_job') {
+        if (researchErr) count = '（未能拉取）'
+        else if (researchN == null) count = '加载中…'
+        else count = String(researchN)
+      }
+      return { entry: e, count }
+    })
+  }, [tick, researchN, researchErr])
+
+  const summary = useMemo(() => summarizeRegistryCounts(ASSET_REGISTRY), [tick])
+
+  return (
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-lg font-semibold">系统沉淀资产总览</div>
+          <div className="mt-1 text-sm text-white/60">
+            基于当前浏览器 localStorage 与（可选）研究任务接口的只读盘点；点击「进入」跳转到对应功能页。
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={props.onBackToForge}
+            className="rounded-md border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 hover:bg-white/10"
+          >
+            返回锻造台
+          </button>
+          <button
+            type="button"
+            onClick={refreshLocal}
+            className="rounded-md border border-white/10 bg-white/10 px-3 py-2 text-sm text-white hover:bg-white/15"
+          >
+            刷新统计
+          </button>
+        </div>
+      </header>
+
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <SummaryCard label="正式资产条数（合计）" value={String(summary.formalRecords)} hint="各数组型条数之和" />
+        <SummaryCard label="草案资产条数（合计）" value={String(summary.draftRecords)} />
+        <SummaryCard label="页面态（已活跃项）" value={String(summary.ephemeralActive)} hint="粗粒度：非空/已选等" />
+        <SummaryCard label="闭环「是」的类别数" value={String(summary.closureFull)} hint="注册表内标注" />
+        <SummaryCard label="外部真源类别" value={String(summary.externalTypes)} hint="如定时研究" />
+      </section>
+
+      <AssetRelationshipChains />
+
+      <section className="overflow-x-auto rounded-xl border border-white/10 bg-white/[0.03]">
+        <table className="min-w-[1180px] w-full border-collapse text-left text-sm">
+          <thead>
+            <tr className="border-b border-white/10 text-xs text-white/55">
+              <th className="px-3 py-3 font-medium">资产类别</th>
+              <th className="px-3 py-3 font-medium">资产名称</th>
+              <th className="px-3 py-3 font-medium">状态</th>
+              <th className="px-3 py-3 font-medium">数量</th>
+              <th className="px-3 py-3 font-medium">存储位置</th>
+              <th className="px-3 py-3 font-medium">入口页面</th>
+              <th className="px-3 py-3 font-medium">当前用途</th>
+              <th className="px-3 py-3 font-medium">闭环</th>
+              <th className="px-3 py-3 font-medium">实例</th>
+              <th className="px-3 py-3 font-medium">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ entry: e, count }) => {
+              const canInstance = isInstanceCatalogId(e.id)
+              const open = expandedInstance === e.id
+              return (
+                <tr key={e.id} className="border-b border-white/5 align-top text-white/85">
+                  <td className="px-3 py-3 text-xs text-white/70">{e.category}</td>
+                  <td className="px-3 py-3 font-mono text-xs text-white">{e.name}</td>
+                  <td className="px-3 py-3">
+                    <span
+                      className={[
+                        'inline-block rounded-md border px-2 py-0.5 text-[11px] font-medium',
+                        tierBadgeClass(e.tier),
+                      ].join(' ')}
+                    >
+                      {e.tierLabel}
+                    </span>
+                  </td>
+                  <td className="px-3 py-3 font-mono text-xs">{count}</td>
+                  <td className="px-3 py-3 max-w-[220px] break-all font-mono text-[11px] text-white/65">
+                    {e.storageLocation}
+                  </td>
+                  <td className="px-3 py-3 text-xs">{e.entryLabel}</td>
+                  <td className="px-3 py-3 max-w-xs text-xs text-white/60">{e.purpose}</td>
+                  <td className="px-3 py-3 text-xs">{e.closure}</td>
+                  <td className="px-3 py-3">
+                    {canInstance ? (
+                      <button
+                        type="button"
+                        onClick={() => setExpandedInstance((prev) => (prev === e.id ? null : (e.id as InstanceCatalogId)))}
+                        className={[
+                          'rounded-md border px-2.5 py-1 text-xs',
+                          open
+                            ? 'border-cyan-400/40 bg-cyan-500/20 text-cyan-50'
+                            : 'border-white/15 bg-white/5 text-white/80 hover:bg-white/10',
+                        ].join(' ')}
+                      >
+                        {open ? '收起明细' : '实例明细'}
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-white/35">—</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-3">
+                    <button
+                      type="button"
+                      onClick={() => props.onNavigate(e.navTarget)}
+                      className="rounded-md border border-white/15 bg-white/10 px-2.5 py-1 text-xs text-white hover:bg-white/15"
+                    >
+                      进入
+                    </button>
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </section>
+
+      <ResearchRuntimeStrip
+        jobs={researchJobs}
+        error={researchErr}
+        latestJob={researchLatest}
+        onOpenResearch={() => props.onNavigate('research')}
+      />
+
+      {expandedInstance ? (
+        <section className="rounded-xl border border-cyan-500/20 bg-black/25 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-semibold text-white">
+              实例明细：<span className="font-mono text-cyan-100/90">{expandedInstance}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setExpandedInstance(null)}
+              className="rounded-md border border-white/10 bg-white/5 px-2 py-1 text-xs text-white/70 hover:bg-white/10"
+            >
+              收起
+            </button>
+          </div>
+          {instanceRows.length === 0 ? (
+            <div className="mt-3 text-sm text-white/50">当前类型下无实例（或 localStorage 不可读）。</div>
+          ) : (
+            <div className="mt-3 overflow-x-auto">
+              <table className="min-w-[960px] w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-white/10 text-white/50">
+                    <th className="py-2 pr-3">id</th>
+                    <th className="py-2 pr-3">label</th>
+                    <th className="py-2 pr-3">created_at</th>
+                    <th className="py-2 pr-3">updated_at</th>
+                    <th className="py-2 pr-3">storageKey</th>
+                    <th className="py-2 pr-3">relations</th>
+                    <th className="py-2 pr-3">wire</th>
+                    <th className="py-2 pr-3">notes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {instanceRows.map((r, idx) => (
+                    <tr key={`${expandedInstance}-${idx}-${r.id}`} className="border-b border-white/5 align-top text-white/80">
+                      <td className="py-2 pr-3 font-mono text-[10px]">{r.id}</td>
+                      <td className="py-2 pr-3 max-w-[140px] break-words">{r.label}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap text-white/55">{r.created_at}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap text-white/55">{r.updated_at}</td>
+                      <td className="py-2 pr-3 font-mono text-[10px] text-white/50">{r.storageKey}</td>
+                      <td className="py-2 pr-3 max-w-xs text-white/65">{r.relations}</td>
+                      <td className="py-2 pr-3">
+                        <span
+                          className={[
+                            'inline-block rounded border px-1.5 py-0.5 font-mono text-[10px]',
+                            wireBadgeClass(r.wire),
+                          ].join(' ')}
+                        >
+                          {wireHintLabel(r.wire)}
+                        </span>
+                      </td>
+                      <td className="py-2 pr-3 max-w-sm text-white/50">{r.notes || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      <section className="rounded-lg border border-white/10 bg-black/20 p-4 text-xs text-white/55">
+        <div className="font-semibold text-white/70">图例</div>
+        <ul className="mt-2 list-inside list-disc space-y-1">
+          <li>
+            <strong className="text-white/80">正式</strong>：数组型持久化资产（条数 = 数组长度）。
+          </li>
+          <li>
+            <strong className="text-white/80">草案</strong>：候选层；可在单维提炼台对规则/模板候选<strong>显式升格</strong>为正式资产；定时研究 run
+            仅<strong>手动写入</strong>候选（不自动）。
+          </li>
+          <li>
+            <strong className="text-white/80">页面态</strong>：对象或字符串缓存；展示为「已设置 / 未设置」或「已存在 /
+            空」等。
+          </li>
+          <li>
+            <strong className="text-white/80">外部真源</strong>：定时研究任务由 OpenClaw Admin 持有；运行态见上方条带。
+          </li>
+        </ul>
+      </section>
+    </div>
+  )
+}
+
+function ResearchRuntimeStrip(props: {
+  jobs: ResearchJob[] | null
+  error: boolean
+  latestJob: ResearchJob | null
+  onOpenResearch: () => void
+}) {
+  const loading = props.jobs === null && !props.error
+  const n = props.jobs?.length
+  const lastAt = props.latestJob?.lastRunAt
+  const lastStatus = props.latestJob?.lastRunStatus
+  const lastName = props.latestJob?.name
+
+  return (
+    <section className="rounded-xl border border-violet-500/25 bg-violet-500/[0.06] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-white">定时研究 · 运行态（OpenClaw 真源）</div>
+          <div className="mt-1 text-xs text-white/55">
+            数据来自 <code className="rounded bg-black/35 px-1">GET /api/research/jobs</code>；不写入本地 storyforge.* 键。
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={props.onOpenResearch}
+          className="rounded-md border border-white/15 bg-white/10 px-3 py-1.5 text-xs text-white hover:bg-white/15"
+        >
+          进入定时研究
+        </button>
+      </div>
+      <dl className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+        <div>
+          <dt className="text-white/45">jobs 数量</dt>
+          <dd className="mt-0.5 font-mono text-white">
+            {loading ? '加载中…' : props.error ? '未知' : String(n ?? 0)}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-white/45">最近 run 时间（按 lastRunAt 最大）</dt>
+          <dd className="mt-0.5 font-mono text-white/85">
+            {loading
+              ? '加载中…'
+              : props.error
+                ? '未知'
+                : n === 0
+                  ? '—'
+                  : lastAt
+                    ? String(lastAt)
+                    : '未知（接口未返回可用的 lastRunAt）'}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-white/45">最近 run 状态（同上 job）</dt>
+          <dd className="mt-0.5 font-mono text-white/85">
+            {loading ? '加载中…' : props.error ? '未知' : !props.latestJob ? '—' : lastStatus ? String(lastStatus) : '未知（空字符串）'}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-white/45">对应 job 名称</dt>
+          <dd className="mt-0.5 text-white/85">{loading ? '加载中…' : props.error ? '未知' : lastName || '—'}</dd>
+        </div>
+        <div className="sm:col-span-2 lg:col-span-4">
+          <dt className="text-white/45">OpenClaw 是否会自动写入本地候选</dt>
+          <dd className="mt-0.5 font-semibold text-emerald-100/90">
+            否。运行态仅展示；写入候选须在「定时研究」页对单次 run 手动点生成（不自动回流）。
+          </dd>
+        </div>
+      </dl>
+    </section>
+  )
+}
+
+function SummaryCard(props: { label: string; value: string; hint?: string }) {
+  return (
+    <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+      <div className="text-[11px] font-medium text-white/50">{props.label}</div>
+      <div className="mt-2 text-2xl font-semibold text-white">{props.value}</div>
+      {props.hint ? <div className="mt-1 text-[10px] text-white/40">{props.hint}</div> : null}
+    </div>
+  )
+}

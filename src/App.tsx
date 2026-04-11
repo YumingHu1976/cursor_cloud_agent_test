@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ForgeWorkbench } from './pages/ForgeWorkbench'
+import { AssetsOverviewPage } from './pages/AssetsOverviewPage'
 import { TopNav, type TopNavItemId } from './components/TopNav'
 import { AgentProfilesPage } from './pages/AgentProfilesPage'
 import { PromptTemplatesPage } from './pages/PromptTemplatesPage'
@@ -11,6 +12,7 @@ import { PromptArchiveDetailPage } from './pages/PromptArchiveDetailPage'
 import { DimensionRefinementPage } from './pages/DimensionRefinementPage'
 import { MiningTasksPage } from './pages/MiningTasksPage'
 import { ResearchJobsPage } from './pages/ResearchJobsPage'
+import { ResearchTopicCandidatesPage } from './pages/ResearchTopicCandidatesPage'
 
 type PromptArchiveNav = { mode: 'list' } | { mode: 'detail'; id: string }
 
@@ -21,6 +23,11 @@ export default function App() {
         id: 'forge' as const,
         label: 'Prompt 锻造台',
         description: '身份模板 × 结构模板 × 规则经验 × 变换 → Prompt 预览',
+      },
+      {
+        id: 'assets' as const,
+        label: '资产总览',
+        description: '系统已沉淀资产清单、数量、存储键与入口纠偏',
       },
       {
         id: 'agentProfiles' as const,
@@ -42,6 +49,11 @@ export default function App() {
         id: 'research' as const,
         label: '定时研究',
         description: 'Cron 控制面：创建/启停/手动 run/查看 runs（v1）',
+      },
+      {
+        id: 'researchTopicCandidates' as const,
+        label: '研究选题候选',
+        description: 'ResearchTopicCandidateDraft：列表、来源与最小字段编辑',
       },
       {
         id: 'promptArchives' as const,
@@ -95,7 +107,10 @@ export default function App() {
         className={[
           'mx-auto w-full py-8',
           // 仅对 mining 页面放宽：控制影响面
-          active === 'mining' || active === 'research'
+          active === 'mining' ||
+          active === 'research' ||
+          active === 'researchTopicCandidates' ||
+          active === 'assets'
             ? 'max-w-screen-2xl px-4'
             : 'max-w-6xl px-6',
         ].join(' ')}
@@ -109,6 +124,12 @@ export default function App() {
             onOpenLlmPlayground={() => setActive('llmPlayground')}
             onOpenPromptArchives={() => goNav('promptArchives')}
             onOpenDimensionRefinement={() => goNav('dimensionRefinement')}
+          />
+        )}
+        {active === 'assets' && (
+          <AssetsOverviewPage
+            onBackToForge={() => setActive('forge')}
+            onNavigate={(id) => setActive(id)}
           />
         )}
         {active === 'agentProfiles' && (
@@ -127,7 +148,15 @@ export default function App() {
           />
         )}
         {active === 'research' && (
-          <ResearchJobsPage onBackToForge={() => setActive('forge')} />
+          <ResearchJobsPage
+            onBackToForge={() => setActive('forge')}
+            onOpenAssets={() => setActive('assets')}
+            onOpenDimensionRefinement={() => setActive('dimensionRefinement')}
+            onOpenResearchTopicCandidates={() => setActive('researchTopicCandidates')}
+          />
+        )}
+        {active === 'researchTopicCandidates' && (
+          <ResearchTopicCandidatesPage onBackToForge={() => setActive('forge')} />
         )}
         {active === 'promptArchives' && promptArchiveNav.mode === 'list' && (
           <PromptArchivesPage
@@ -151,6 +180,9 @@ export default function App() {
           <DimensionRefinementPage
             onBackToForge={() => setActive('forge')}
             onOpenArchives={() => goNav('promptArchives')}
+            onOpenForgeRules={() => setActive('forgeRules')}
+            onOpenPromptTemplates={() => setActive('promptTemplates')}
+            onOpenAssets={() => setActive('assets')}
           />
         )}
         {active === 'decomposer' && (

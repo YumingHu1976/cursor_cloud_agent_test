@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { LibraryContextSummary } from '../components/LibraryContextSummary'
 import type {
   DimensionRefinement,
   ForgeRule,
@@ -36,6 +37,19 @@ import {
 import { chat } from '../services/llm/client'
 import { defaultBailianConfig } from '../services/llm/providers'
 import { parseStoryforgeExtractionOutput } from '../services/promptArchive/extractionProtocol/parser'
+import { appendResearchEvidenceBlock } from '../lib/candidateResearchProvenance'
+import {
+  DRAFT_STATUSES_CANDIDATE_FULL,
+  draftStatusLabelZh,
+  draftStatusSelectLabel,
+} from '../lib/draftStatusLabels'
+import {
+  extractResearchSourceFromCandidateRaw,
+  findForgeRulePromotedFromCandidate,
+  findPromptTemplatePromotedFromCandidate,
+  readForgeRulesFromStorage,
+  readPromptTemplatesFromStorage,
+} from '../lib/promotionLineage'
 
 const DIMENSIONS: RefinementDimension[] = [
   'role',
@@ -68,7 +82,7 @@ function formatSourceDraftProvenance(args: {
   return [
     '',
     '',
-    '[Source Draft]',
+    '[候选谱系]',
     `draft_id: ${args.draft_id}`,
     `source: ${args.source}`,
     `dimension_refinement_id: ${args.dimension_refinement_id}`,
@@ -80,6 +94,9 @@ function formatSourceDraftProvenance(args: {
 export function DimensionRefinementPage(props: {
   onBackToForge: () => void
   onOpenArchives?: () => void
+  onOpenForgeRules?: () => void
+  onOpenPromptTemplates?: () => void
+  onOpenAssets?: () => void
 }) {
   const [archives] = useLocalStorageJsonState<PromptArchive[]>(
     promptArchiveRepo.storageKey,
@@ -410,6 +427,38 @@ export function DimensionRefinementPage(props: {
     })
   }
 
+  const markRuleDraftPromotedToFormal = (id: string, formalId: string) => {
+    setRuleDrafts((prev) => {
+      const list = ruleCandidateDraftRepo.normalizeList(prev)
+      return list.map((x) =>
+        x.id === id
+          ? {
+              ...x,
+              status: 'promoted' as const,
+              promoted_to_formal_id: formalId,
+              updated_at: new Date().toISOString(),
+            }
+          : x,
+      )
+    })
+  }
+
+  const markTemplateDraftPromotedToFormal = (id: string, formalId: string) => {
+    setTemplateDrafts((prev) => {
+      const list = templateCandidateDraftRepo.normalizeList(prev)
+      return list.map((x) =>
+        x.id === id
+          ? {
+              ...x,
+              status: 'promoted' as const,
+              promoted_to_formal_id: formalId,
+              updated_at: new Date().toISOString(),
+            }
+          : x,
+      )
+    })
+  }
+
   const [draftPanelTab, setDraftPanelTab] = useState<'rule' | 'template'>('rule')
   const [expandedRuleDraftId, setExpandedRuleDraftId] = useState<string | null>(null)
   const [expandedTemplateDraftId, setExpandedTemplateDraftId] = useState<string | null>(null)
@@ -436,6 +485,7 @@ export function DimensionRefinementPage(props: {
     default_enabled: boolean | null
     submit_error?: string
     submit_ok?: string
+    postPromote?: { kind: 'forge_rule'; id: string }
   }
 
   type TemplateRollbackForm = {
@@ -447,6 +497,7 @@ export function DimensionRefinementPage(props: {
     block_content: string
     submit_error?: string
     submit_ok?: string
+    postPromote?: { kind: 'prompt_template'; id: string }
   }
 
   const [ruleRollbackByDraftId, setRuleRollbackByDraftId] = useState<
@@ -465,6 +516,7 @@ export function DimensionRefinementPage(props: {
       dimension_refinement_id: d.source_refinement_id,
       curated_at: curatedAt,
     })
+    const researchBlock = appendResearchEvidenceBlock(d.raw_extraction_output)
     setRuleRollbackByDraftId((prev) => {
       const existing = prev[d.id]
       return {
@@ -476,7 +528,7 @@ export function DimensionRefinementPage(props: {
           trigger_conditions: existing?.trigger_conditions ?? d.applicability_text ?? '',
           rationale:
             existing?.rationale ??
-            `${(d.rationale_text ?? '').trim()}${provenance}`,
+            `${(d.rationale_text ?? '').trim()}${provenance}${researchBlock}`,
           risks: existing?.risks ?? d.risks_text ?? '',
           rule_type: existing?.rule_type ?? '',
           target_stage: existing?.target_stage ?? '',
@@ -485,6 +537,7 @@ export function DimensionRefinementPage(props: {
             typeof existing?.default_enabled === 'boolean' ? existing.default_enabled : null,
           submit_error: undefined,
           submit_ok: undefined,
+          postPromote: undefined,
         },
       }
     })
@@ -501,7 +554,8 @@ export function DimensionRefinementPage(props: {
     })
     const baseContent = (d.template_text ?? '').trim()
     const extra = (d.output_format_text ?? '').trim()
-    const content = [baseContent, extra ? `\n\n---\n\n${extra}` : '', provenance]
+    const researchBlock = appendResearchEvidenceBlock(d.raw_extraction_output)
+    const content = [baseContent, extra ? `\n\n---\n\n${extra}` : '', researchBlock, provenance]
       .join('')
       .trim()
     setTemplateRollbackByDraftId((prev) => {
@@ -517,6 +571,7 @@ export function DimensionRefinementPage(props: {
           block_content: existing?.block_content ?? content,
           submit_error: undefined,
           submit_ok: undefined,
+          postPromote: undefined,
         },
       }
     })
@@ -546,8 +601,9 @@ export function DimensionRefinementPage(props: {
     }
 
     // 二次校验：门禁
-    if (draft.status !== 'curated') return fail('仅 curated 草案允许回流到正式规则库。')
-    if (!form) return fail('回流表单未初始化。')
+    if (draft.status === 'promoted') return fail('该候选已为已升格状态，不可重复写入正式库。')
+    if (draft.status !== 'curated') return fail('仅 curated（已采纳）草案允许升格到正式规则库。')
+    if (!form) return fail('升格表单未初始化。')
 
     const name = form.name.trim()
     const rule_content = form.rule_content.trim()
@@ -559,7 +615,14 @@ export function DimensionRefinementPage(props: {
     if (!form.target_position) return fail('target_position 不能为空。')
     if (form.default_enabled == null) return fail('default_enabled 必须显式选择 true/false。')
 
+    const dupFormal = findForgeRulePromotedFromCandidate(readForgeRulesFromStorage(), draft.id)
+    if (dupFormal) {
+      return fail(`该候选已升格到正式规则（ForgeRule id=${dupFormal.id}）。`)
+    }
+
     const created = forgeRuleRepo.createEmpty()
+    const promotedAt = nowIso()
+    const rs = extractResearchSourceFromCandidateRaw(draft.raw_extraction_output)
     const next: ForgeRule = {
       ...created,
       name,
@@ -571,18 +634,25 @@ export function DimensionRefinementPage(props: {
       rationale: (form.rationale || '').trim(),
       risks: (form.risks || '').trim(),
       default_enabled: Boolean(form.default_enabled),
+      promoted_from_candidate_draft_id: draft.id,
+      promoted_from_candidate_type: 'rule_candidate_draft',
+      promoted_at: promotedAt,
+      source_research_job_id: rs.jobId,
+      source_research_run_id: rs.runId,
       updated_at: nowIso(),
     }
 
     try {
       setForgeRules((prev) => [next, ...(Array.isArray(prev) ? prev : [])])
+      markRuleDraftPromotedToFormal(draft.id, next.id)
       setRuleRollbackByDraftId((prev) => ({
         ...prev,
         [draft.id]: {
           ...(prev[draft.id] as RuleRollbackForm),
           submit_error: undefined,
-          submit_ok: `已写入 ForgeRule（id: ${next.id}）。`,
+          submit_ok: `已写入 ForgeRule（id: ${next.id}），候选状态已设为已升格。`,
           open: false,
+          postPromote: { kind: 'forge_rule', id: next.id },
         },
       }))
     } catch (e) {
@@ -603,8 +673,9 @@ export function DimensionRefinementPage(props: {
       }))
     }
 
-    if (draft.status !== 'curated') return fail('仅 curated 草案允许回流到正式模板库。')
-    if (!form) return fail('回流表单未初始化。')
+    if (draft.status === 'promoted') return fail('该候选已为已升格状态，不可重复写入正式库。')
+    if (draft.status !== 'curated') return fail('仅 curated（已采纳）草案允许升格到正式模板库。')
+    if (!form) return fail('升格表单未初始化。')
 
     const name = form.name.trim()
     const stage = form.stage.trim()
@@ -617,8 +688,18 @@ export function DimensionRefinementPage(props: {
     if (!block_title) return fail('title 不能为空。')
     if (!block_content) return fail('content 不能为空。')
 
+    const dupFormal = findPromptTemplatePromotedFromCandidate(
+      readPromptTemplatesFromStorage(),
+      draft.id,
+    )
+    if (dupFormal) {
+      return fail(`该候选已升格到正式模板（PromptTemplate id=${dupFormal.id}）。`)
+    }
+
     const created = promptTemplateRepo.createEmpty()
     const block = promptTemplateRepo.createBlock(form.block_type)
+    const promotedAt = nowIso()
+    const rs = extractResearchSourceFromCandidateRaw(draft.raw_extraction_output)
     const next: PromptTemplate = {
       ...created,
       name,
@@ -630,18 +711,25 @@ export function DimensionRefinementPage(props: {
           content: block_content,
         },
       ],
+      promoted_from_candidate_draft_id: draft.id,
+      promoted_from_candidate_type: 'template_candidate_draft',
+      promoted_at: promotedAt,
+      source_research_job_id: rs.jobId,
+      source_research_run_id: rs.runId,
       updated_at: nowIso(),
     }
 
     try {
       setPromptTemplates((prev) => [next, ...(Array.isArray(prev) ? prev : [])])
+      markTemplateDraftPromotedToFormal(draft.id, next.id)
       setTemplateRollbackByDraftId((prev) => ({
         ...prev,
         [draft.id]: {
           ...(prev[draft.id] as TemplateRollbackForm),
           submit_error: undefined,
-          submit_ok: `已写入 PromptTemplate（id: ${next.id}）。`,
+          submit_ok: `已写入 PromptTemplate（id: ${next.id}），候选状态已设为已升格。`,
           open: false,
+          postPromote: { kind: 'prompt_template', id: next.id },
         },
       }))
     } catch (e) {
@@ -649,8 +737,37 @@ export function DimensionRefinementPage(props: {
     }
   }
 
+  const refinementInventoryHint = useMemo(() => {
+    const parts = [
+      `档案 ${archives.length} 条（${promptArchiveRepo.storageKey}）`,
+      `拆解 ${decompositions.length} 条（${promptArchiveDecompositionRepo.storageKey}）`,
+      `提炼归档 ${normalizedSaved.length} 条（${dimensionRefinementRepo.storageKey}）`,
+      `规则草案 ${normalizedRuleDrafts.length} 条（${ruleCandidateDraftRepo.storageKey}）`,
+      `模板草案 ${normalizedTemplateDrafts.length} 条（${templateCandidateDraftRepo.storageKey}）`,
+    ]
+    return parts.join(' · ')
+  }, [
+    archives.length,
+    decompositions.length,
+    normalizedSaved.length,
+    normalizedRuleDrafts.length,
+    normalizedTemplateDrafts.length,
+  ])
+
+  const refinementModeDescription = useMemo(() => {
+    const sel = draft.selectedArchiveIds.length
+    return `当前模式：工作台 · 已勾选 ${sel} 条档案参与提炼 · 下方可提炼、管理候选并在已采纳后显式升格`
+  }, [draft.selectedArchiveIds.length])
+
   return (
     <div className="space-y-6">
+      <LibraryContextSummary
+        title="单维提炼台（DimensionRefinement + 草案）"
+        storageKey={`${dimensionRefinementRepo.storageKey} 等（见黄条）`}
+        totalCount={normalizedSaved.length}
+        modeDescription={refinementModeDescription}
+        hint={refinementInventoryHint}
+      />
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="text-lg font-semibold">单维提炼台</div>
@@ -1027,9 +1144,9 @@ export function DimensionRefinementPage(props: {
       <section className="rounded-xl border border-white/10 bg-white/5 p-4">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="text-sm font-semibold">草案管理小面板（极简）</div>
+            <div className="text-sm font-semibold">候选管理小面板（极简）</div>
             <div className="mt-1 text-xs text-white/60">
-              统一查看已保存草案；可展开全文；仅做最小状态切换（不回流到正式资产库）
+              统一查看已保存候选；可切换状态（待处理 / 已采纳 / 已废弃 / 已升格）。已采纳后可显式升格为 ForgeRule / PromptTemplate（不自动）。
             </div>
           </div>
           <div className="flex items-center gap-2 text-xs">
@@ -1087,8 +1204,8 @@ export function DimensionRefinementPage(props: {
                           {d.title || '（无标题规则草案）'}
                         </div>
                         <div className="mt-0.5 text-xs text-white/55">
-                          {d.created_at.slice(0, 19).replace('T', ' ')} · status: {d.status}{' '}
-                          · evidence: {d.evidence_archive_ids.length}
+                          {d.created_at.slice(0, 19).replace('T', ' ')} · 状态: {draftStatusLabelZh(d.status)}（
+                          {d.status}） · evidence: {d.evidence_archive_ids.length}
                         </div>
                       </div>
                       <div className="shrink-0 text-xs text-white/50">
@@ -1109,9 +1226,11 @@ export function DimensionRefinementPage(props: {
                       }
                       className="rounded-md border border-white/10 bg-black/30 px-2 py-1 text-xs text-white outline-none"
                     >
-                      <option value="draft">draft</option>
-                      <option value="curated">curated</option>
-                      <option value="rejected">rejected</option>
+                      {DRAFT_STATUSES_CANDIDATE_FULL.map((s) => (
+                        <option key={s} value={s}>
+                          {draftStatusSelectLabel(s)}
+                        </option>
+                      ))}
                     </select>
                     <span className="text-white/40">updated_at: {d.updated_at.slice(0, 19).replace('T', ' ')}</span>
                     {canRollback && (
@@ -1120,12 +1239,34 @@ export function DimensionRefinementPage(props: {
                         onClick={() => openRuleRollback(d)}
                         className="rounded-md border border-white/10 bg-white/10 px-2.5 py-1 text-xs text-white hover:bg-white/15"
                       >
-                        回流为 ForgeRule（补字段）
+                        升格为 ForgeRule（补字段）
                       </button>
                     )}
                   </div>
                   {rb?.submit_ok && (
                     <div className="mt-2 text-xs text-emerald-200">{rb.submit_ok}</div>
+                  )}
+                  {rb?.postPromote?.kind === 'forge_rule' && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {props.onOpenForgeRules && (
+                        <button
+                          type="button"
+                          onClick={() => props.onOpenForgeRules?.()}
+                          className="rounded-md border border-cyan-400/30 bg-cyan-500/15 px-2.5 py-1 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25"
+                        >
+                          前往正式规则页
+                        </button>
+                      )}
+                      {props.onOpenAssets && (
+                        <button
+                          type="button"
+                          onClick={() => props.onOpenAssets?.()}
+                          className="rounded-md border border-white/15 bg-white/10 px-2.5 py-1 text-xs text-white/90 hover:bg-white/15"
+                        >
+                          前往资产总览
+                        </button>
+                      )}
+                    </div>
                   )}
                   {rb?.submit_error && (
                     <div className="mt-2 text-xs text-red-300">{rb.submit_error}</div>
@@ -1135,7 +1276,7 @@ export function DimensionRefinementPage(props: {
                     <div className="mt-3 space-y-3 rounded-md border border-white/10 bg-white/5 p-3 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-xs font-semibold text-white/80">
-                          回流表单：ForgeRule（仅 curated 草案）
+                          升格表单：ForgeRule（仅已采纳草案）
                         </div>
                         <button
                           type="button"
@@ -1317,7 +1458,7 @@ export function DimensionRefinementPage(props: {
                           onClick={() => submitRuleRollback(d)}
                           className="rounded-md border border-white/10 bg-white/10 px-3 py-2 text-xs text-white hover:bg-white/15"
                         >
-                          写入正式规则库（ForgeRule）
+                          确认升格并写入 ForgeRule
                         </button>
                       </div>
                     </div>
@@ -1399,8 +1540,8 @@ export function DimensionRefinementPage(props: {
                           {d.title || '（无标题模板草案）'}
                         </div>
                         <div className="mt-0.5 text-xs text-white/55">
-                          {d.created_at.slice(0, 19).replace('T', ' ')} · status: {d.status}{' '}
-                          · evidence: {d.evidence_archive_ids.length}
+                          {d.created_at.slice(0, 19).replace('T', ' ')} · 状态: {draftStatusLabelZh(d.status)}（
+                          {d.status}） · evidence: {d.evidence_archive_ids.length}
                         </div>
                       </div>
                       <div className="shrink-0 text-xs text-white/50">
@@ -1421,9 +1562,11 @@ export function DimensionRefinementPage(props: {
                       }
                       className="rounded-md border border-white/10 bg-black/30 px-2 py-1 text-xs text-white outline-none"
                     >
-                      <option value="draft">draft</option>
-                      <option value="curated">curated</option>
-                      <option value="rejected">rejected</option>
+                      {DRAFT_STATUSES_CANDIDATE_FULL.map((s) => (
+                        <option key={s} value={s}>
+                          {draftStatusSelectLabel(s)}
+                        </option>
+                      ))}
                     </select>
                     <span className="text-white/40">updated_at: {d.updated_at.slice(0, 19).replace('T', ' ')}</span>
                     {canRollback && (
@@ -1432,12 +1575,34 @@ export function DimensionRefinementPage(props: {
                         onClick={() => openTemplateRollback(d)}
                         className="rounded-md border border-white/10 bg-white/10 px-2.5 py-1 text-xs text-white hover:bg-white/15"
                       >
-                        回流为 PromptTemplate（1 个 block）
+                        升格为 PromptTemplate（1 个 block）
                       </button>
                     )}
                   </div>
                   {rb?.submit_ok && (
                     <div className="mt-2 text-xs text-emerald-200">{rb.submit_ok}</div>
+                  )}
+                  {rb?.postPromote?.kind === 'prompt_template' && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {props.onOpenPromptTemplates && (
+                        <button
+                          type="button"
+                          onClick={() => props.onOpenPromptTemplates?.()}
+                          className="rounded-md border border-cyan-400/30 bg-cyan-500/15 px-2.5 py-1 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25"
+                        >
+                          前往正式模板页
+                        </button>
+                      )}
+                      {props.onOpenAssets && (
+                        <button
+                          type="button"
+                          onClick={() => props.onOpenAssets?.()}
+                          className="rounded-md border border-white/15 bg-white/10 px-2.5 py-1 text-xs text-white/90 hover:bg-white/15"
+                        >
+                          前往资产总览
+                        </button>
+                      )}
+                    </div>
                   )}
                   {rb?.submit_error && (
                     <div className="mt-2 text-xs text-red-300">{rb.submit_error}</div>
@@ -1447,7 +1612,7 @@ export function DimensionRefinementPage(props: {
                     <div className="mt-3 space-y-3 rounded-md border border-white/10 bg-white/5 p-3 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-xs font-semibold text-white/80">
-                          回流表单：PromptTemplate（仅 curated 草案，严格 1 个 block）
+                          升格表单：PromptTemplate（仅已采纳草案，严格 1 个 block）
                         </div>
                         <button
                           type="button"
@@ -1554,7 +1719,7 @@ export function DimensionRefinementPage(props: {
                           onClick={() => submitTemplateRollback(d)}
                           className="rounded-md border border-white/10 bg-white/10 px-3 py-2 text-xs text-white hover:bg-white/15"
                         >
-                          写入正式模板库（PromptTemplate）
+                          确认升格并写入 PromptTemplate
                         </button>
                       </div>
                     </div>

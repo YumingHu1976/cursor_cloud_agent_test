@@ -5,12 +5,14 @@ import type {
   ForgeRule,
   ForgeRuleTargetPosition,
   ForgeRuleType,
+  PromotedFromCandidateType,
   DecompositionResult,
   PromptArchive,
   PromptArchiveDecomposition,
   DimensionRefinement,
   RefinementDimension,
   RuleCandidateDraft,
+  ResearchTopicCandidateDraft,
   TemplateCandidateDraft,
   DraftStatus,
 } from '../domain/models'
@@ -100,6 +102,23 @@ export const promptTemplateRepo = {
     const default_rule_ids = Array.isArray(x?.default_rule_ids)
       ? x.default_rule_ids.filter((id: any) => typeof id === 'string' && id.trim()).map((id: string) => id.trim())
       : []
+    const pid =
+      typeof x?.promoted_from_candidate_draft_id === 'string' && x.promoted_from_candidate_draft_id.trim()
+        ? x.promoted_from_candidate_draft_id.trim()
+        : undefined
+    const ptypeRaw = x?.promoted_from_candidate_type
+    const promoted_from_candidate_type: PromotedFromCandidateType | undefined =
+      ptypeRaw === 'template_candidate_draft' ? 'template_candidate_draft' : undefined
+    const pat =
+      typeof x?.promoted_at === 'string' && x.promoted_at.trim() ? x.promoted_at.trim() : undefined
+    const srj =
+      typeof x?.source_research_job_id === 'string' && x.source_research_job_id.trim()
+        ? x.source_research_job_id.trim()
+        : undefined
+    const srr =
+      typeof x?.source_research_run_id === 'string' && x.source_research_run_id.trim()
+        ? x.source_research_run_id.trim()
+        : undefined
     return {
       id: typeof x?.id === 'string' ? x.id : newId(),
       name: typeof x?.name === 'string' ? x.name : '',
@@ -107,6 +126,11 @@ export const promptTemplateRepo = {
       agent_profile_id,
       default_rule_ids,
       structure_blocks: Array.isArray(x?.structure_blocks) ? x.structure_blocks : [],
+      promoted_from_candidate_draft_id: pid,
+      promoted_from_candidate_type: promoted_from_candidate_type,
+      promoted_at: pat,
+      source_research_job_id: srj,
+      source_research_run_id: srr,
       created_at: typeof x?.created_at === 'string' ? x.created_at : t,
       updated_at: typeof x?.updated_at === 'string' ? x.updated_at : t,
     }
@@ -193,6 +217,49 @@ export const forgeRuleRepo = {
       list.push({ id: `after_block:${bt}`, label: `after_block:${bt}` })
     }
     return list
+  },
+  normalize(raw: any): ForgeRule {
+    const t = nowIso()
+    const pid =
+      typeof raw?.promoted_from_candidate_draft_id === 'string' && raw.promoted_from_candidate_draft_id.trim()
+        ? raw.promoted_from_candidate_draft_id.trim()
+        : undefined
+    const ptypeRaw = raw?.promoted_from_candidate_type
+    const promoted_from_candidate_type: PromotedFromCandidateType | undefined =
+      ptypeRaw === 'rule_candidate_draft' ? 'rule_candidate_draft' : undefined
+    const pat =
+      typeof raw?.promoted_at === 'string' && raw.promoted_at.trim() ? raw.promoted_at.trim() : undefined
+    const srj =
+      typeof raw?.source_research_job_id === 'string' && raw.source_research_job_id.trim()
+        ? raw.source_research_job_id.trim()
+        : undefined
+    const srr =
+      typeof raw?.source_research_run_id === 'string' && raw.source_research_run_id.trim()
+        ? raw.source_research_run_id.trim()
+        : undefined
+    return {
+      id: typeof raw?.id === 'string' ? raw.id : newId(),
+      name: typeof raw?.name === 'string' ? raw.name : '',
+      rule_type: (raw?.rule_type || 'injection_rule') as ForgeRuleType,
+      target_stage: typeof raw?.target_stage === 'string' ? raw.target_stage : '',
+      target_position: (raw?.target_position || 'append_prompt') as ForgeRuleTargetPosition,
+      trigger_conditions: typeof raw?.trigger_conditions === 'string' ? raw.trigger_conditions : '',
+      rule_content: typeof raw?.rule_content === 'string' ? raw.rule_content : '',
+      rationale: typeof raw?.rationale === 'string' ? raw.rationale : '',
+      risks: typeof raw?.risks === 'string' ? raw.risks : '',
+      default_enabled: typeof raw?.default_enabled === 'boolean' ? raw.default_enabled : false,
+      promoted_from_candidate_draft_id: pid,
+      promoted_from_candidate_type: promoted_from_candidate_type,
+      promoted_at: pat,
+      source_research_job_id: srj,
+      source_research_run_id: srr,
+      created_at: typeof raw?.created_at === 'string' ? raw.created_at : t,
+      updated_at: typeof raw?.updated_at === 'string' ? raw.updated_at : t,
+    }
+  },
+  normalizeList(list: any): ForgeRule[] {
+    const arr = Array.isArray(list) ? list : []
+    return arr.map((x) => this.normalize(x))
   },
 }
 
@@ -320,7 +387,7 @@ export const dimensionRefinementRepo = {
 }
 
 function normalizeDraftStatus(v: any): DraftStatus {
-  if (v === 'draft' || v === 'curated' || v === 'rejected') return v
+  if (v === 'draft' || v === 'curated' || v === 'rejected' || v === 'promoted') return v
   return 'draft'
 }
 
@@ -369,6 +436,10 @@ export const ruleCandidateDraftRepo = {
         : [],
       raw_extraction_output: String(raw?.raw_extraction_output || '').trim(),
       status: normalizeDraftStatus(raw?.status),
+      promoted_to_formal_id:
+        typeof raw?.promoted_to_formal_id === 'string' && raw.promoted_to_formal_id.trim()
+          ? raw.promoted_to_formal_id.trim()
+          : undefined,
       created_at: t,
       updated_at: u,
     }
@@ -426,11 +497,66 @@ export const templateCandidateDraftRepo = {
         : [],
       raw_extraction_output: String(raw?.raw_extraction_output || '').trim(),
       status: normalizeDraftStatus(raw?.status),
+      promoted_to_formal_id:
+        typeof raw?.promoted_to_formal_id === 'string' && raw.promoted_to_formal_id.trim()
+          ? raw.promoted_to_formal_id.trim()
+          : undefined,
       created_at: t,
       updated_at: u,
     }
   },
   normalizeList(list: any): TemplateCandidateDraft[] {
+    const arr = Array.isArray(list) ? list : []
+    return arr.map((x) => this.normalize(x))
+  },
+}
+
+export const researchTopicCandidateDraftRepo = {
+  storageKey: 'storyforge.researchTopicCandidateDrafts.v1',
+  createEmpty(): ResearchTopicCandidateDraft {
+    const t = nowIso()
+    return {
+      id: newId(),
+      title: '',
+      summary: '',
+      keywords: undefined,
+      source_job_id: '',
+      source_job_name: '',
+      source_run_id: '',
+      source_run_at: null,
+      source_excerpt: '',
+      raw_research_text: '',
+      status: 'draft',
+      created_at: t,
+      updated_at: t,
+    }
+  },
+  normalize(raw: any): ResearchTopicCandidateDraft {
+    const t = typeof raw?.created_at === 'string' ? raw.created_at : nowIso()
+    const u = typeof raw?.updated_at === 'string' ? raw.updated_at : t
+    const keywords = Array.isArray(raw?.keywords)
+      ? raw.keywords.filter((x: any) => typeof x === 'string').slice(0, 16)
+      : undefined
+    return {
+      id: String(raw?.id || newId()),
+      title: String(raw?.title || '').trim(),
+      summary: String(raw?.summary || '').trim(),
+      keywords: keywords && keywords.length ? keywords : undefined,
+      source_job_id: String(raw?.source_job_id || '').trim(),
+      source_job_name: String(raw?.source_job_name || '').trim(),
+      source_run_id: String(raw?.source_run_id || '').trim(),
+      source_run_at:
+        typeof raw?.source_run_at === 'string' && raw.source_run_at.trim()
+          ? raw.source_run_at.trim()
+          : null,
+      source_excerpt: String(raw?.source_excerpt || '').trim(),
+      raw_research_text: String(raw?.raw_research_text || '').trim(),
+      status: normalizeDraftStatus(raw?.status),
+      created_at: t,
+      updated_at: u,
+    }
+  },
+  normalizeList(list: any): ResearchTopicCandidateDraft[] {
     const arr = Array.isArray(list) ? list : []
     return arr.map((x) => this.normalize(x))
   },
