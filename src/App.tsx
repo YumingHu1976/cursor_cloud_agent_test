@@ -20,6 +20,11 @@ import {
 } from './lib/rawMineArchiveUrl'
 import { RawMineArchiveDetailPage } from './pages/RawMineArchiveDetailPage'
 import { RawMineArchivesPage } from './pages/RawMineArchivesPage'
+import {
+  parseResearchRunDetailFromPathname,
+  researchRunDetailPath,
+  ResearchRunDetailPage,
+} from './pages/ResearchRunDetailPage'
 import { ResearchJobsPage } from './pages/ResearchJobsPage'
 import { ResearchTopicCandidatesPage } from './pages/ResearchTopicCandidatesPage'
 
@@ -35,7 +40,13 @@ function readInitialRawMineNav(): RawMineArchiveNav {
 function readInitialActiveFromPath(): TopNavItemId {
   if (typeof window === 'undefined') return 'forge'
   if (isRawMineArchivesPath(window.location.pathname)) return 'rawMineArchives'
+  if (parseResearchRunDetailFromPathname(window.location.pathname)) return 'research'
   return 'forge'
+}
+
+function readInitialResearchRunDetail(): { jobId: string; runId: string } | null {
+  if (typeof window === 'undefined') return null
+  return parseResearchRunDetailFromPathname(window.location.pathname)
 }
 
 export default function App() {
@@ -126,14 +137,27 @@ export default function App() {
     mode: 'list',
   })
   const [rawMineArchiveNav, setRawMineArchiveNav] = useState<RawMineArchiveNav>(readInitialRawMineNav)
+  const [researchRunDetail, setResearchRunDetail] = useState<{
+    jobId: string
+    runId: string
+  } | null>(readInitialResearchRunDetail)
 
   useEffect(() => {
     const onPop = () => {
       const p = window.location.pathname
-      if (!isRawMineArchivesPath(p)) return
-      const id = parseRawMineArchiveIdFromPathname(p)
-      setActive('rawMineArchives')
-      setRawMineArchiveNav(id ? { mode: 'detail', id } : { mode: 'list' })
+      if (isRawMineArchivesPath(p)) {
+        const id = parseRawMineArchiveIdFromPathname(p)
+        setActive('rawMineArchives')
+        setRawMineArchiveNav(id ? { mode: 'detail', id } : { mode: 'list' })
+        return
+      }
+      const rd = parseResearchRunDetailFromPathname(p)
+      if (rd) {
+        setActive('research')
+        setResearchRunDetail(rd)
+        return
+      }
+      setResearchRunDetail(null)
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
@@ -148,8 +172,23 @@ export default function App() {
         window.history.replaceState({}, '', RAW_MINE_ARCHIVES_LIST_PATH)
       }
     }
+    if (id === 'research') {
+      setResearchRunDetail(null)
+      if (
+        typeof window !== 'undefined' &&
+        window.history &&
+        parseResearchRunDetailFromPathname(window.location.pathname)
+      ) {
+        window.history.replaceState({}, '', '/')
+      }
+    }
     if (typeof window !== 'undefined' && window.history && id !== 'rawMineArchives') {
       if (isRawMineArchivesPath(window.location.pathname)) {
+        window.history.replaceState({}, '', '/')
+      }
+    }
+    if (typeof window !== 'undefined' && window.history && id !== 'research') {
+      if (parseResearchRunDetailFromPathname(window.location.pathname)) {
         window.history.replaceState({}, '', '/')
       }
     }
@@ -211,7 +250,19 @@ export default function App() {
             onGoResearch={() => setActive('research')}
           />
         )}
-        {active === 'research' && (
+        {active === 'research' && researchRunDetail && (
+          <ResearchRunDetailPage
+            jobId={researchRunDetail.jobId}
+            runId={researchRunDetail.runId}
+            onBackToJobs={() => {
+              setResearchRunDetail(null)
+              if (typeof window !== 'undefined' && window.history) {
+                window.history.replaceState({}, '', '/')
+              }
+            }}
+          />
+        )}
+        {active === 'research' && !researchRunDetail && (
           <ResearchJobsPage
             onBackToForge={() => setActive('forge')}
             onOpenAssets={() => setActive('assets')}
@@ -219,6 +270,10 @@ export default function App() {
             onOpenDimensionRefinement={() => setActive('dimensionRefinement')}
             onOpenResearchTopicCandidates={() => setActive('researchTopicCandidates')}
             onOpenRawMineArchives={() => goNav('rawMineArchives')}
+            onOpenRunDetail={(jobId, runId) => {
+              setResearchRunDetail({ jobId, runId })
+              window.history.pushState({}, '', researchRunDetailPath(jobId, runId))
+            }}
           />
         )}
         {active === 'rawMineArchives' && rawMineArchiveNav.mode === 'list' && (

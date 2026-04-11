@@ -24,6 +24,7 @@ import {
   readTemplateCandidateDraftsFromStorage,
 } from '../lib/researchCandidateDedupe'
 import { ResearchRunContentPanel, type RunBodyView } from '../components/ResearchRunContentPanel'
+import { researchRunDetailPath } from './ResearchRunDetailPage'
 import {
   createJob,
   createRawMineArchive,
@@ -101,6 +102,7 @@ export function ResearchJobsPage(props: {
   onOpenDimensionRefinement?: () => void
   onOpenResearchTopicCandidates?: () => void
   onOpenRawMineArchives?: () => void
+  onOpenRunDetail?: (jobId: string, runId: string) => void
 }) {
   const [loading, setLoading] = useState(false)
   const [items, setItems] = useState<ResearchJob[]>([])
@@ -155,6 +157,8 @@ export function ResearchJobsPage(props: {
     () => runsSorted.find((r) => r.runId === selectedRunId) || null,
     [runsSorted, selectedRunId],
   )
+
+  const canOpenRunDetail = Boolean(selected?.id && selectedRunId)
 
   const runContentKey =
     selected && selectedRunId ? runContentCacheKey(selected.id, selectedRunId) : ''
@@ -1017,7 +1021,36 @@ export function ResearchJobsPage(props: {
                   </div>
 
                   <div className="min-h-0 rounded-lg border border-white/10 bg-black/20 p-3">
-                    <div className="text-xs font-semibold text-white/85">Run 正文（按需加载）</div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-white/85">Run 正文（按需加载）</div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!canOpenRunDetail}
+                          onClick={() => {
+                            if (!selected || !selectedRunId || !props.onOpenRunDetail) return
+                            props.onOpenRunDetail(selected.id, selectedRunId)
+                          }}
+                          className="rounded-md border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-white/80 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          打开详情
+                        </button>
+                        {canOpenRunDetail && selected ? (
+                          <a
+                            href={researchRunDetailPath(selected.id, selectedRunId)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="rounded-md border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-white/80 hover:bg-white/10"
+                          >
+                            新标签打开
+                          </a>
+                        ) : (
+                          <span className="cursor-not-allowed rounded-md border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-white/40">
+                            新标签打开
+                          </span>
+                        )}
+                      </div>
+                    </div>
                     {!selectedRunId && (
                       <div className="mt-2 text-sm text-white/50">点击左侧一条 run 查看完整正文。</div>
                     )}
