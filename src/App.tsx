@@ -37,11 +37,7 @@ export default function App() {
         label: '规则/经验库',
         description: 'ForgeRule / distilledRules：可开关、可注入、可沉淀',
       },
-      {
-        id: 'mining' as const,
-        label: '挖矿任务',
-        description: '本地任务 → OpenClaw 执行 → callback 回推 → 状态与结果展示',
-      },
+      // 旧版「挖矿任务」已从主导航移除，避免误用 inbound/callback 链路；页面文件仍保留（MiningTasksPage）。
       {
         id: 'research' as const,
         label: '定时研究',
@@ -125,7 +121,10 @@ export default function App() {
           <ForgeRulesPage onBackToForge={() => setActive('forge')} />
         )}
         {active === 'mining' && (
-          <MiningTasksPage onBackToForge={() => setActive('forge')} />
+          <MiningTasksPage
+            onBackToForge={() => setActive('forge')}
+            onGoResearch={() => setActive('research')}
+          />
         )}
         {active === 'research' && (
           <ResearchJobsPage onBackToForge={() => setActive('forge')} />

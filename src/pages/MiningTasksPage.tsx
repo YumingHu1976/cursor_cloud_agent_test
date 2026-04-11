@@ -11,7 +11,7 @@ import {
 
 type LoadState = { loading: boolean; error: string | null }
 
-export function MiningTasksPage(props: { onBackToForge: () => void }) {
+export function MiningTasksPage(props: { onBackToForge: () => void; onGoResearch: () => void }) {
   const [listState, setListState] = useState<LoadState>({ loading: false, error: null })
   const [items, setItems] = useState<MiningTask[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -162,13 +162,20 @@ export function MiningTasksPage(props: { onBackToForge: () => void }) {
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="text-lg font-semibold">挖矿任务（OpenClaw）</div>
-          <div className="mt-1 text-sm text-white/60">
-            本地平台创建任务 → 服务端触发 OpenClaw → callback 回推 → 落库与展示
+        <div className="min-w-0">
+          <div className="text-lg font-semibold text-amber-200">旧版挖矿任务页（已废弃）</div>
+          <div className="mt-1 text-sm text-white/70">
+            该页面仍使用旧的 inbound/callback 链路，并依赖 OPENCLAW_AGENT_ID。请改用「定时研究」页面。
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={props.onGoResearch}
+            className="rounded-md border border-emerald-400/40 bg-emerald-500/20 px-4 py-2 text-sm font-semibold text-emerald-100 hover:bg-emerald-500/30"
+          >
+            前往定时研究
+          </button>
           <button
             type="button"
             onClick={props.onBackToForge}
