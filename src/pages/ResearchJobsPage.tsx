@@ -89,6 +89,7 @@ function mapAdminRunRow(x: unknown): ResearchRunItem {
 export function ResearchJobsPage(props: {
   onBackToForge: () => void
   onOpenAssets?: () => void
+  onOpenMiningPresets?: () => void
   onOpenDimensionRefinement?: () => void
   onOpenResearchTopicCandidates?: () => void
 }) {
@@ -193,7 +194,7 @@ export function ResearchJobsPage(props: {
         setPresetsErr(`加载研究模板失败：${r.error.code}: ${r.error.message}`)
         return
       }
-      const items = r.data.items || []
+      const items = (r.data.items || []).filter((x) => x.enabled !== false)
       setPresetMetas(items)
       const first = items[0]
       if (!first) {
@@ -464,6 +465,15 @@ export function ResearchJobsPage(props: {
           >
             新建任务
           </button>
+          {props.onOpenMiningPresets && (
+            <button
+              type="button"
+              className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-3 py-2 text-sm text-cyan-100 hover:bg-cyan-500/15"
+              onClick={() => props.onOpenMiningPresets?.()}
+            >
+              挖矿模板库
+            </button>
+          )}
         </div>
       </div>
 
@@ -560,7 +570,7 @@ export function ResearchJobsPage(props: {
             className="rounded-xl border border-white/10 bg-black/10 p-4"
           >
             <summary className="cursor-pointer text-sm font-semibold text-white/80">
-              新建任务（从 story-forge-lab 拉取研究模板，prompt 不下发前端）
+              新建任务（仅选 MiningPreset / presetKey；完整 prompt 在「挖矿模板库」编辑）
             </summary>
             {presetsErr && <div className="mt-3 text-xs text-red-300">{presetsErr}</div>}
             {presetsBusy && !presetsErr && (

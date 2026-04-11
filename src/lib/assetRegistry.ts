@@ -29,6 +29,7 @@ export type AssetCountKind =
   | 'string-exists'
   | 'playground-draft-object'
   | 'external-research'
+  | 'mining-presets-api'
 
 export type AssetRegistryEntry = {
   id: string
@@ -258,6 +259,19 @@ export const ASSET_REGISTRY: AssetRegistryEntry[] = [
     closure: '部分',
     countKind: 'playground-draft-object',
     storageKey: decompositionRepo.draftStorageKey,
+  },
+  {
+    id: 'mining_preset',
+    name: 'MiningPreset',
+    category: '挖矿模板',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: 'server/data/miningPresets.json + 内置 MiningPreset（researchPresets.mjs）',
+    navTarget: 'miningPresets',
+    entryLabel: '挖矿模板库',
+    purpose: '定时研究用的挖矿 prompt 真源；合并内置与用户覆盖；非 PromptTemplate',
+    closure: '是',
+    countKind: 'mining-presets-api',
   },
   {
     id: 'research_job',

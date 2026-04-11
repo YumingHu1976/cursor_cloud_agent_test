@@ -4,6 +4,7 @@ export type TopNavItemId =
   | 'agentProfiles'
   | 'promptTemplates'
   | 'forgeRules'
+  | 'miningPresets'
   | 'mining'
   | 'research'
   | 'researchTopicCandidates'

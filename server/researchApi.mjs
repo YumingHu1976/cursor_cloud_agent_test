@@ -8,7 +8,16 @@ import {
   runJob,
   updateJob,
 } from './openclawAdminClient.mjs'
-import { getResearchPreset, listResearchPresetMeta, RESEARCH_PRESET_KEYS } from './researchPresets.mjs'
+import {
+  createUserMiningPreset,
+  deleteOrResetMiningPreset,
+  getMergedMiningPreset,
+  getResearchPresetForJob,
+  listMergedMiningPresets,
+  listResearchPresetMeta,
+  listValidPresetKeysForErrorMessage,
+  updateMiningPreset,
+} from './miningPresetsStore.mjs'
 
 function ok(res, data) {
   return res.json({ ok: true, data })
@@ -48,12 +57,70 @@ function normalizeRunTriggerBody(upstream) {
 export function registerResearchRoutes(app) {
   const adminCfg = loadOpenClawAdminConfig(process.env)
 
-  app.get('/api/research/presets', (_req, res) => {
+  app.get('/api/research/presets', async (_req, res) => {
     try {
-      return ok(res, { items: listResearchPresetMeta() })
+      const items = await listResearchPresetMeta()
+      return ok(res, { items })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_presets_error', msg)
+    }
+  })
+
+  app.get('/api/research/mining-presets', async (_req, res) => {
+    try {
+      const items = await listMergedMiningPresets()
+      return ok(res, { items })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_presets_list_error', msg)
+    }
+  })
+
+  app.get('/api/research/mining-presets/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const row = await getMergedMiningPreset(key)
+      if (!row) return bad(res, 404, 'not_found', '未找到该 MiningPreset。')
+      return ok(res, { preset: row })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_presets_get_error', msg)
+    }
+  })
+
+  app.post('/api/research/mining-presets', async (req, res) => {
+    try {
+      const r = await createUserMiningPreset(req.body || {})
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { preset: r.preset })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_presets_create_error', msg)
+    }
+  })
+
+  app.put('/api/research/mining-presets/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await updateMiningPreset(key, req.body || {})
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { preset: r.preset })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_presets_update_error', msg)
+    }
+  })
+
+  app.delete('/api/research/mining-presets/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await deleteOrResetMiningPreset(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { mode: r.mode, key: r.key })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_presets_delete_error', msg)
     }
   })
 
@@ -113,10 +180,15 @@ export function registerResearchRoutes(app) {
       if (!presetKey) {
         return bad(res, 400, 'invalid_preset', 'presetKey 不能为空。')
       }
-      const def = getResearchPreset(presetKey)
-      if (!def) {
-        return bad(res, 400, 'invalid_preset', `未知 presetKey；允许值：${RESEARCH_PRESET_KEYS.join(', ')}`)
+      const pr = await getResearchPresetForJob(presetKey)
+      if (pr.error === 'unknown') {
+        const allow = await listValidPresetKeysForErrorMessage()
+        return bad(res, 400, 'invalid_preset', `未知或已禁用的 presetKey；当前可用：${allow.join(', ') || '（无）'}`)
       }
+      if (pr.error === 'disabled') {
+        return bad(res, 400, 'preset_disabled', '该挖矿模板已禁用，无法在定时研究中新建任务。')
+      }
+      const def = pr.preset
       const nameRaw = String(body.name || '').trim()
       const name = nameRaw || def.name
       if (!name) return bad(res, 400, 'invalid_job', 'name 不能为空。')

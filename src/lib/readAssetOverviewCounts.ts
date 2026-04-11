@@ -65,6 +65,8 @@ export function formatCountForEntry(entry: AssetRegistryEntry): CountDisplay {
       return readObjectKeyExists(k) ? '已存在' : '未设置'
     case 'external-research':
       return '—'
+    case 'mining-presets-api':
+      return '—'
     default:
       return '—'
   }
@@ -100,7 +102,8 @@ export function summarizeRegistryCounts(entries: AssetRegistryEntry[]) {
   for (const e of entries) {
     if (e.tier === 'formal') {
       formalTypes += 1
-      formalRecords += arrayCountForEntry(e)
+      // 仅数组型 localStorage 正式资产计入「条数合计」；服务端 MiningPreset 等由页面单独拉取展示。
+      if (e.countKind === 'array') formalRecords += arrayCountForEntry(e)
     } else if (e.tier === 'draft') {
       draftTypes += 1
       draftRecords += arrayCountForEntry(e)

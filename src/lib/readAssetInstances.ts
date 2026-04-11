@@ -48,9 +48,36 @@ export const INSTANCE_CATALOG_IDS = [
   'template_candidate_draft',
   'research_topic_candidate_draft',
   'decomposition_result',
+  'mining_preset',
 ] as const
 
 export type InstanceCatalogId = (typeof INSTANCE_CATALOG_IDS)[number]
+
+/** 服务端 MiningPreset 列表 → 资产总览「实例明细」行（无 localStorage 键） */
+export function mapMiningPresetsToInstanceRows(
+  presets: Array<{
+    key: string
+    name: string
+    description?: string
+    enabled?: boolean
+    origin?: string
+    createdAt?: string
+    updatedAt?: string
+  }>,
+): AssetInstanceRow[] {
+  return presets.map((p) => ({
+    id: p.key,
+    label: `${p.enabled === false ? '[停用] ' : ''}${p.name || p.key}`,
+    created_at: p.createdAt || '—',
+    updated_at: p.updatedAt || '—',
+    storageKey: 'server/data/miningPresets.json（自建）+ researchPresets.mjs（内置）',
+    relations: '挖矿模板 → 定时研究任务（presetKey）→ runs → 手动写入候选',
+    wire: (p.origin === 'builtin' ? 'ok' : 'ok') as InstanceWireHint,
+    notes: [p.origin ? `origin=${p.origin}` : null, p.description ? p.description.slice(0, 80) : null]
+      .filter(Boolean)
+      .join(' · ') || '—',
+  }))
+}
 
 function tryParseResearchEnvelope(
   raw: string,
@@ -99,6 +126,8 @@ function readSelectedIds(): {
 }
 
 export function readAssetInstanceRows(catalogId: InstanceCatalogId): AssetInstanceRow[] {
+  if (catalogId === 'mining_preset') return []
+
   const sel = readSelectedIds()
   const archiveIdSet = new Set(
     safeJsonArray(promptArchiveRepo.storageKey).map((x: any) => String(x?.id || '').trim()).filter(Boolean),

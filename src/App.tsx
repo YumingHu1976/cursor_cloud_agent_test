@@ -11,6 +11,7 @@ import { PromptArchivesPage } from './pages/PromptArchivesPage'
 import { PromptArchiveDetailPage } from './pages/PromptArchiveDetailPage'
 import { DimensionRefinementPage } from './pages/DimensionRefinementPage'
 import { MiningTasksPage } from './pages/MiningTasksPage'
+import { MiningPresetsPage } from './pages/MiningPresetsPage'
 import { ResearchJobsPage } from './pages/ResearchJobsPage'
 import { ResearchTopicCandidatesPage } from './pages/ResearchTopicCandidatesPage'
 
@@ -43,6 +44,11 @@ export default function App() {
         id: 'forgeRules' as const,
         label: '规则/经验库',
         description: 'ForgeRule / distilledRules：可开关、可注入、可沉淀',
+      },
+      {
+        id: 'miningPresets' as const,
+        label: '挖矿模板库',
+        description: 'MiningPreset：定时研究用挖矿 prompt 真源（服务端 JSON + 内置）',
       },
       // 旧版「挖矿任务」已从主导航移除，避免误用 inbound/callback 链路；页面文件仍保留（MiningTasksPage）。
       {
@@ -109,6 +115,7 @@ export default function App() {
           // 仅对 mining 页面放宽：控制影响面
           active === 'mining' ||
           active === 'research' ||
+          active === 'miningPresets' ||
           active === 'researchTopicCandidates' ||
           active === 'assets'
             ? 'max-w-screen-2xl px-4'
@@ -141,6 +148,12 @@ export default function App() {
         {active === 'forgeRules' && (
           <ForgeRulesPage onBackToForge={() => setActive('forge')} />
         )}
+        {active === 'miningPresets' && (
+          <MiningPresetsPage
+            onBackToForge={() => setActive('forge')}
+            onOpenResearch={() => setActive('research')}
+          />
+        )}
         {active === 'mining' && (
           <MiningTasksPage
             onBackToForge={() => setActive('forge')}
@@ -151,6 +164,7 @@ export default function App() {
           <ResearchJobsPage
             onBackToForge={() => setActive('forge')}
             onOpenAssets={() => setActive('assets')}
+            onOpenMiningPresets={() => setActive('miningPresets')}
             onOpenDimensionRefinement={() => setActive('dimensionRefinement')}
             onOpenResearchTopicCandidates={() => setActive('researchTopicCandidates')}
           />

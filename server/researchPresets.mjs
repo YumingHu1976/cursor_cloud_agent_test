@@ -1,18 +1,25 @@
 /**
- * Research preset 业务真源（唯一）：prompt / 默认调度 / 展示名均在此定义。
- * openclaw-admin 仅接收已展开的 message + 元数据，不再承担业务 prompt 真源。
+ * MiningPreset 内置真源（仅默认种子）：与 PromptTemplate / ForgeRule 无关。
+ * 运行时合并与持久化见 miningPresetsStore.mjs（server/data/miningPresets.json）。
  */
 
 const TZ_DEFAULT = 'Asia/Shanghai'
+const BUILTIN_SEED_AT = '2025-01-01T00:00:00.000Z'
 
-/** @type {Record<string, { key: string, name: string, description: string, prompt: string, defaultCron: string, defaultTimezone: string }>} */
-const PRESETS = {
+/** @typedef {{ key: string, name: string, description: string, prompt: string, defaultCron: string, defaultTimezone: string, enabled: boolean, createdAt: string, updatedAt: string, origin: 'builtin' }} MiningPreset */
+
+/** @type {Record<string, MiningPreset>} */
+const BUILTIN_MINING_PRESETS = {
   ai_strategy_research_hourly: {
     key: 'ai_strategy_research_hourly',
     name: 'AI 产品与战略研究（按小时）',
     description: '按小时检索大模型/知识库/智能体相关动向，输出可沉淀要点（兼容既有任务）。',
     defaultCron: '0 * * * *',
     defaultTimezone: TZ_DEFAULT,
+    enabled: true,
+    createdAt: BUILTIN_SEED_AT,
+    updatedAt: BUILTIN_SEED_AT,
+    origin: 'builtin',
     prompt: `
 你是一个 AI 产品与战略研究助理。
 
@@ -57,6 +64,10 @@ Return your summary as plain text.
     description: '追踪短剧赛道热点、平台与爆款逻辑，输出可熔炼的结构化原矿（非剧评娱乐稿）。',
     defaultCron: '0 */2 * * *',
     defaultTimezone: TZ_DEFAULT,
+    enabled: true,
+    createdAt: BUILTIN_SEED_AT,
+    updatedAt: BUILTIN_SEED_AT,
+    origin: 'builtin',
     prompt: `
 你是「短剧赛道」情报分析助理，输出用于后续提炼/规则化/模板化的**原矿素材**，不要写成娱乐小编稿。
 
@@ -91,6 +102,10 @@ Return your summary as plain text.
     description: '聚焦漫改剧、动画化与 IP 联动，输出可熔炼的结构化原矿。',
     defaultCron: '0 */3 * * *',
     defaultTimezone: TZ_DEFAULT,
+    enabled: true,
+    createdAt: BUILTIN_SEED_AT,
+    updatedAt: BUILTIN_SEED_AT,
+    origin: 'builtin',
     prompt: `
 你是「漫改 / 漫剧 / 动画剧」情报分析助理，输出**原矿级**素材供后续熔炼（提炼规则、模板、选题），不要写成粉丝向资讯稿。
 
@@ -125,6 +140,10 @@ Return your summary as plain text.
     description: '每日一份：短剧+漫剧横切面汇总，强调可沉淀原矿、冲突点与熔炼入口（本 preset 为研究侧主交付形态之一）。',
     defaultCron: '0 7 * * *',
     defaultTimezone: TZ_DEFAULT,
+    enabled: true,
+    createdAt: BUILTIN_SEED_AT,
+    updatedAt: BUILTIN_SEED_AT,
+    origin: 'builtin',
     prompt: `
 你是「短剧 + 漫剧」双轨情报主编，每日产出一份**原矿日报**：供战略、内容、投研、规则库共同消费；禁止写成娱乐头条合集。
 
@@ -157,25 +176,17 @@ Return your summary as plain text.
   },
 }
 
-export const RESEARCH_PRESET_KEYS = Object.freeze(Object.keys(PRESETS))
+export const MINING_BUILTIN_KEYS = Object.freeze(Object.keys(BUILTIN_MINING_PRESETS))
 
-export function getResearchPreset(presetKey) {
-  const k = String(presetKey || '').trim()
-  const row = PRESETS[k]
-  if (!row) return null
-  return { ...row, key: k }
+export function isBuiltinMiningPresetKey(key) {
+  const k = String(key || '').trim()
+  return Boolean(BUILTIN_MINING_PRESETS[k])
 }
 
-/** GET /api/research/presets：不含 prompt */
-export function listResearchPresetMeta() {
-  return RESEARCH_PRESET_KEYS.map((key) => {
-    const p = PRESETS[key]
-    return {
-      key,
-      name: p.name,
-      description: p.description,
-      defaultCron: p.defaultCron,
-      defaultTimezone: p.defaultTimezone,
-    }
-  })
+export function getBuiltinMiningPresetsMap() {
+  const out = {}
+  for (const k of MINING_BUILTIN_KEYS) {
+    out[k] = { ...BUILTIN_MINING_PRESETS[k] }
+  }
+  return out
 }

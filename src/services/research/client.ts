@@ -45,6 +45,21 @@ export type ResearchPresetMeta = {
   description: string
   defaultCron: string
   defaultTimezone: string
+  enabled?: boolean
+}
+
+/** 挖矿模板（MiningPreset），与 PromptTemplate 无关 */
+export type MiningPreset = {
+  key: string
+  name: string
+  description: string
+  prompt: string
+  defaultCron: string
+  defaultTimezone: string
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+  origin: 'builtin' | 'user'
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<ApiResp<T>> {
@@ -75,6 +90,43 @@ export async function listJobs(): Promise<ApiResp<{ items: ResearchJob[]; diagno
 
 export async function listResearchPresets(): Promise<ApiResp<{ items: ResearchPresetMeta[] }>> {
   return requestJson('/api/research/presets')
+}
+
+export async function listMiningPresets(): Promise<ApiResp<{ items: MiningPreset[] }>> {
+  return requestJson('/api/research/mining-presets')
+}
+
+export async function getMiningPreset(key: string): Promise<ApiResp<{ preset: MiningPreset }>> {
+  return requestJson(`/api/research/mining-presets/${encodeURIComponent(key)}`)
+}
+
+export async function createMiningPreset(
+  body: Pick<MiningPreset, 'key' | 'name' | 'description' | 'prompt' | 'defaultCron' | 'defaultTimezone' | 'enabled'>,
+): Promise<ApiResp<{ preset: MiningPreset }>> {
+  return requestJson('/api/research/mining-presets', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function updateMiningPreset(
+  key: string,
+  body: Partial<
+    Pick<MiningPreset, 'name' | 'description' | 'prompt' | 'defaultCron' | 'defaultTimezone' | 'enabled'>
+  >,
+): Promise<ApiResp<{ preset: MiningPreset }>> {
+  return requestJson(`/api/research/mining-presets/${encodeURIComponent(key)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function deleteMiningPreset(key: string): Promise<ApiResp<{ mode: string; key: string }>> {
+  return requestJson(`/api/research/mining-presets/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+  })
 }
 
 export async function createJob(input: {
