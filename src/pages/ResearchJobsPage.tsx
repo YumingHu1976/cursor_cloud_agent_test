@@ -63,9 +63,43 @@ function sortRunsLatestFirst(list: ResearchRunItem[]): ResearchRunItem[] {
   })
 }
 
+/** OpenClaw `/api/cron/jobs/:id/runs` 单条 runs 常见 id 字段（透传 JSON，命名不统一）。 */
+function pickRunIdFromAdminRunRow(r: Record<string, unknown>): string {
+  const nested =
+    r.run && typeof r.run === 'object' && !Array.isArray(r.run)
+      ? (r.run as Record<string, unknown>)
+      : null
+  const candidates: unknown[] = [
+    r.id,
+    r.runId,
+    r.run_id,
+    r.executionId,
+    r.execution_id,
+    r.executionID,
+    r.sessionId,
+    r.session_id,
+    nested?.id,
+    nested?.runId,
+    nested?.run_id,
+    r.taskId,
+    r.task_id,
+  ]
+  for (const v of candidates) {
+    if (typeof v === 'string') {
+      const t = v.trim()
+      if (t) return t
+    }
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      const t = String(v).trim()
+      if (t) return t
+    }
+  }
+  return ''
+}
+
 function mapAdminRunRow(x: unknown): ResearchRunItem {
   const r = x && typeof x === 'object' ? (x as Record<string, unknown>) : {}
-  const id = String(r.id ?? r.runId ?? r.run_id ?? '').trim()
+  const id = pickRunIdFromAdminRunRow(r)
   const started =
     typeof r.startedAt === 'string'
       ? r.startedAt
@@ -997,7 +1031,7 @@ export function ResearchJobsPage(props: {
                         ].join(' ')}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div className="min-w-0 truncate text-sm font-semibold">{r.runId || '(no id)'}</div>
+                          <div className="min-w-0 truncate text-sm font-semibold">{r.runId || '—'}</div>
                           <div className="shrink-0 text-xs text-white/60">{r.status || '-'}</div>
                         </div>
                         {(r.startedAt || r.finishedAt) && (

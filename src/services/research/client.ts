@@ -27,6 +27,7 @@ export type ResearchJob = {
   updatedAt: string
 }
 
+/** 定时研究 runs 列表项；runId 由 UI 从 Admin 透传条目中归一（id / runId / executionId / sessionId / run.id 等）。 */
 export type ResearchRunItem = {
   runId: string
   status: string
