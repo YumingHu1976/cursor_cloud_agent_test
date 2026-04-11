@@ -28,10 +28,12 @@ import {
   cronStatus,
   deleteJob,
   listJobs,
+  listResearchPresets,
   listRuns,
   patchJob,
   runJob,
   type ResearchJob,
+  type ResearchPresetMeta,
   type ResearchRunItem,
 } from '../services/research/client'
 
@@ -155,10 +157,57 @@ export function ResearchJobsPage(props: {
   const [followUp, setFollowUp] = useState<null | 'rule' | 'template' | 'topic'>(null)
 
   const [createOpen, setCreateOpen] = useState(false)
-  const [name, setName] = useState('AI 产品与战略研究（按小时）')
+  const [presetMetas, setPresetMetas] = useState<ResearchPresetMeta[]>([])
+  const [presetsBusy, setPresetsBusy] = useState(true)
+  const [presetsErr, setPresetsErr] = useState('')
+  const [selectedPresetKey, setSelectedPresetKey] = useState('')
+  const [name, setName] = useState('')
   const [scheduleType, setScheduleType] = useState<'cron' | 'every' | 'at'>('cron')
-  const [scheduleValue, setScheduleValue] = useState('0 * * * *')
+  const [scheduleValue, setScheduleValue] = useState('')
   const [timezone, setTimezone] = useState('Asia/Shanghai')
+
+  const selectedPreset = useMemo(
+    () => presetMetas.find((x) => x.key === selectedPresetKey) || null,
+    [presetMetas, selectedPresetKey],
+  )
+
+  function applyPresetDefaults(key: string, list: ResearchPresetMeta[]) {
+    const p = list.find((x) => x.key === key)
+    if (!p) return
+    setName(p.name)
+    setScheduleType('cron')
+    setScheduleValue(p.defaultCron)
+    setTimezone(p.defaultTimezone)
+  }
+
+  useEffect(() => {
+    let cancel = false
+    void (async () => {
+      setPresetsBusy(true)
+      setPresetsErr('')
+      const r = await listResearchPresets()
+      if (cancel) return
+      setPresetsBusy(false)
+      if (!r.ok) {
+        setPresetMetas([])
+        setPresetsErr(`加载研究模板失败：${r.error.code}: ${r.error.message}`)
+        return
+      }
+      const items = r.data.items || []
+      setPresetMetas(items)
+      const first = items[0]
+      if (!first) {
+        setPresetsErr('未返回任何研究模板（items 为空）。')
+        return
+      }
+      const initialKey = first.key
+      setSelectedPresetKey(initialKey)
+      applyPresetDefaults(initialKey, items)
+    })()
+    return () => {
+      cancel = true
+    }
+  }, [])
 
   function ingestResearchTopic() {
     if (!selected || !activeRun || !canManualIngest) return
@@ -299,7 +348,14 @@ export function ResearchJobsPage(props: {
     setErr('')
     setNote('')
     setFollowUp(null)
-    const r = await createJob({ name, scheduleType, scheduleValue, timezone })
+    if (!selectedPresetKey.trim()) return setErr('请先选择研究模板（presetKey）。')
+    const r = await createJob({
+      presetKey: selectedPresetKey,
+      name,
+      scheduleType,
+      scheduleValue,
+      timezone,
+    })
     if (!r.ok) return setErr(`创建任务失败：${r.error.code}: ${r.error.message}`)
     setNote(r.data.note || '已创建。')
     setCreateOpen(false)
@@ -504,9 +560,35 @@ export function ResearchJobsPage(props: {
             className="rounded-xl border border-white/10 bg-black/10 p-4"
           >
             <summary className="cursor-pointer text-sm font-semibold text-white/80">
-              新建任务（固定模板：AI 产品与战略研究）
+              新建任务（从 story-forge-lab 拉取研究模板，prompt 不下发前端）
             </summary>
+            {presetsErr && <div className="mt-3 text-xs text-red-300">{presetsErr}</div>}
+            {presetsBusy && !presetsErr && (
+              <div className="mt-3 text-xs text-white/50">正在加载研究模板…</div>
+            )}
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 sm:col-span-2">
+                <div className="text-xs text-white/60">研究模板（presetKey）</div>
+                <select
+                  className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-white/20 disabled:opacity-50"
+                  value={selectedPresetKey}
+                  disabled={presetsBusy || !presetMetas.length}
+                  onChange={(e) => {
+                    const k = e.target.value
+                    setSelectedPresetKey(k)
+                    applyPresetDefaults(k, presetMetas)
+                  }}
+                >
+                  {presetMetas.map((p) => (
+                    <option key={p.key} value={p.key}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                {selectedPreset && (
+                  <div className="mt-1 text-[11px] leading-relaxed text-white/50">{selectedPreset.description}</div>
+                )}
+              </label>
               <label className="space-y-1">
                 <div className="text-xs text-white/60">名称</div>
                 <input
@@ -556,8 +638,9 @@ export function ResearchJobsPage(props: {
               </button>
               <button
                 type="button"
-                className="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/15"
+                className="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
                 onClick={() => onCreate()}
+                disabled={presetsBusy || Boolean(presetsErr) || !selectedPresetKey.trim()}
               >
                 创建
               </button>

@@ -38,6 +38,15 @@ export type ResearchRunTriggerData = {
   upstream?: unknown
 }
 
+/** GET /api/research/presets：不含 prompt，仅元信息 */
+export type ResearchPresetMeta = {
+  key: string
+  name: string
+  description: string
+  defaultCron: string
+  defaultTimezone: string
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<ApiResp<T>> {
   try {
     const resp = await fetch(url, init)
@@ -64,16 +73,21 @@ export async function listJobs(): Promise<ApiResp<{ items: ResearchJob[]; diagno
   return requestJson('/api/research/jobs')
 }
 
+export async function listResearchPresets(): Promise<ApiResp<{ items: ResearchPresetMeta[] }>> {
+  return requestJson('/api/research/presets')
+}
+
 export async function createJob(input: {
+  presetKey: string
   name: string
   scheduleType: 'cron' | 'every' | 'at'
   scheduleValue: string
   timezone: string
-}): Promise<ApiResp<{ job: ResearchJob; note?: string }>> {
+}): Promise<ApiResp<{ job: ResearchJob; note?: string; upstream?: unknown }>> {
   return requestJson('/api/research/jobs', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ...input, preset: 'ai_strategy_research_hourly' }),
+    body: JSON.stringify(input),
   })
 }
 

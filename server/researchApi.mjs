@@ -8,6 +8,7 @@ import {
   runJob,
   updateJob,
 } from './openclawAdminClient.mjs'
+import { getResearchPreset, listResearchPresetMeta, RESEARCH_PRESET_KEYS } from './researchPresets.mjs'
 
 function ok(res, data) {
   return res.json({ ok: true, data })
@@ -46,6 +47,15 @@ function normalizeRunTriggerBody(upstream) {
 
 export function registerResearchRoutes(app) {
   const adminCfg = loadOpenClawAdminConfig(process.env)
+
+  app.get('/api/research/presets', (_req, res) => {
+    try {
+      return ok(res, { items: listResearchPresetMeta() })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_presets_error', msg)
+    }
+  })
 
   app.get('/api/research/jobs', async (req, res) => {
     try {
@@ -95,21 +105,32 @@ export function registerResearchRoutes(app) {
   app.post('/api/research/jobs', async (req, res) => {
     try {
       const body = req.body || {}
-      const preset = String(body.preset || body.presetKey || 'ai_strategy_research_hourly').trim()
-      const name = String(body.name || '').trim()
+      const presetKey = String(body.presetKey || body.preset || '').trim()
       const scheduleType = normalizeScheduleType(body.scheduleType)
       const scheduleValue = String(body.scheduleValue || '').trim()
       const timezone = String(body.timezone || '').trim() || 'Asia/Shanghai'
 
-      if (preset !== 'ai_strategy_research_hourly') {
-        return bad(res, 400, 'invalid_preset', '本版本只支持 preset=ai_strategy_research_hourly。')
+      if (!presetKey) {
+        return bad(res, 400, 'invalid_preset', 'presetKey 不能为空。')
       }
+      const def = getResearchPreset(presetKey)
+      if (!def) {
+        return bad(res, 400, 'invalid_preset', `未知 presetKey；允许值：${RESEARCH_PRESET_KEYS.join(', ')}`)
+      }
+      const nameRaw = String(body.name || '').trim()
+      const name = nameRaw || def.name
       if (!name) return bad(res, 400, 'invalid_job', 'name 不能为空。')
       if (!scheduleValue) return bad(res, 400, 'invalid_job', 'scheduleValue 不能为空。')
 
+      const message = String(def.prompt || '').trim()
+      if (!message) {
+        return bad(res, 500, 'preset_missing_prompt', `preset ${presetKey} 未配置 prompt。`)
+      }
+
       const r = await createJob(adminCfg, {
-        preset,
+        presetKey,
         name,
+        message,
         scheduleType,
         scheduleValue,
         timezone,
@@ -125,7 +146,7 @@ export function registerResearchRoutes(app) {
           scheduleValue,
           timezone,
           openclawJobId: jobId,
-          presetKey: preset,
+          presetKey,
           lastRunId: '',
           lastRunAt: null,
           lastRunStatus: '',
