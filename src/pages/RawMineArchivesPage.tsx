@@ -1,33 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ResearchRunContentPanel, type RunBodyView } from '../components/ResearchRunContentPanel'
-import type {
-  RawMineArchive,
-  RawMineArchiveListItem,
-  RawMineArchiveStatus,
-  ResearchTopicCandidateDraft,
-  RuleCandidateDraft,
-  TemplateCandidateDraft,
-} from '../domain/models'
-import {
-  findDuplicateResearchRuleDraftFromRawMine,
-  findDuplicateResearchTemplateDraftFromRawMine,
-  findDuplicateResearchTopicDraftFromRawMine,
-  readResearchTopicCandidateDraftsFromStorage,
-  readRuleCandidateDraftsFromStorage,
-  readTemplateCandidateDraftsFromStorage,
-} from '../lib/researchCandidateDedupe'
-import {
-  buildResearchTopicCandidateDraftFromRawMineArchive,
-  buildRuleCandidateDraftFromRawMineArchive,
-  buildTemplateCandidateDraftFromRawMineArchive,
-} from '../services/research/researchCandidateIngest'
+import { RawMineArchiveCandidateActions } from '../components/RawMineArchiveCandidateActions'
+import type { RawMineArchive, RawMineArchiveListItem, RawMineArchiveStatus } from '../domain/models'
+import { rawMineArchiveDetailPath } from '../lib/rawMineArchiveUrl'
 import { getRawMineArchive, listRawMineArchives, updateRawMineArchive } from '../services/research/client'
-import { useLocalStorageJsonState } from '../storage/useLocalStorageJsonState'
-import {
-  researchTopicCandidateDraftRepo,
-  ruleCandidateDraftRepo,
-  templateCandidateDraftRepo,
-} from '../storage/repos'
 
 const STATUSES: RawMineArchiveStatus[] = ['raw', 'reviewed', 'used']
 
@@ -38,10 +13,16 @@ function statusLabel(s: string) {
   return s
 }
 
+function absoluteDetailUrl(archiveId: string) {
+  if (typeof window === 'undefined') return rawMineArchiveDetailPath(archiveId)
+  return `${window.location.origin}${rawMineArchiveDetailPath(archiveId)}`
+}
+
 export function RawMineArchivesPage(props: {
   onBackToForge: () => void
   onOpenResearchTopicCandidates?: () => void
   onOpenDimensionRefinement?: () => void
+  onOpenDetail: (archiveId: string) => void
 }) {
   const [items, setItems] = useState<RawMineArchiveListItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -53,26 +34,6 @@ export function RawMineArchivesPage(props: {
   const [editTitle, setEditTitle] = useState('')
   const [editStatus, setEditStatus] = useState<RawMineArchiveStatus>('raw')
   const [saving, setSaving] = useState(false)
-  const [bodyTab, setBodyTab] = useState<'markdown' | 'json'>('markdown')
-  const [mdView, setMdView] = useState<RunBodyView>('render')
-  const [ingestErr, setIngestErr] = useState('')
-  const [ingestNote, setIngestNote] = useState('')
-  const [ingestFollowUp, setIngestFollowUp] = useState<null | 'topic' | 'rule' | 'template'>(null)
-
-  const [, setTopicDrafts] = useLocalStorageJsonState<ResearchTopicCandidateDraft[]>(
-    researchTopicCandidateDraftRepo.storageKey,
-    [],
-  )
-  const [, setRuleDrafts] = useLocalStorageJsonState<RuleCandidateDraft[]>(
-    ruleCandidateDraftRepo.storageKey,
-    [],
-  )
-  const [, setTemplateDrafts] = useLocalStorageJsonState<TemplateCandidateDraft[]>(
-    templateCandidateDraftRepo.storageKey,
-    [],
-  )
-
-  const canIngestCandidates = Boolean(detail && String(detail.rawMarkdown || '').trim().length > 0)
 
   const refreshList = useCallback(async () => {
     setLoading(true)
@@ -103,12 +64,6 @@ export function RawMineArchivesPage(props: {
     }
   }, [items, selectedId])
 
-  useEffect(() => {
-    setIngestErr('')
-    setIngestNote('')
-    setIngestFollowUp(null)
-  }, [selectedId])
-
   const loadDetail = useCallback(async (id: string) => {
     if (!id) {
       setDetail(null)
@@ -127,8 +82,6 @@ export function RawMineArchivesPage(props: {
     setDetail(a)
     setEditTitle(a.title)
     setEditStatus(a.status)
-    setBodyTab('markdown')
-    setMdView('render')
   }, [])
 
   useEffect(() => {
@@ -152,65 +105,21 @@ export function RawMineArchivesPage(props: {
     await refreshList()
   }
 
-  const jsonPretty = useMemo(() => {
+  const jsonPreview = useMemo(() => {
     if (!detail) return ''
     try {
-      return JSON.stringify(detail.derivedJson ?? {}, null, 2)
+      const s = JSON.stringify(detail.derivedJson ?? {}, null, 2)
+      return s.length > 2400 ? `${s.slice(0, 2400)}…` : s
     } catch {
       return '{}'
     }
   }, [detail])
 
-  function ingestTopicFromArchive() {
-    if (!detail || !canIngestCandidates) return
-    setIngestErr('')
-    setIngestFollowUp(null)
-    const dup = findDuplicateResearchTopicDraftFromRawMine(
-      readResearchTopicCandidateDraftsFromStorage(),
-      detail.id,
-    )
-    if (dup) {
-      setIngestNote('该原矿档案的选题候选已存在。')
-      return
-    }
-    const row = buildResearchTopicCandidateDraftFromRawMineArchive(detail)
-    setTopicDrafts((prev) => [row, ...researchTopicCandidateDraftRepo.normalizeList(prev)])
-    setIngestNote(`已写入本地选题候选（id=${row.id}）。证据：rawMarkdown + raw_mine_archive_id。`)
-    setIngestFollowUp('topic')
-  }
-
-  function ingestRuleFromArchive() {
-    if (!detail || !canIngestCandidates) return
-    setIngestErr('')
-    setIngestFollowUp(null)
-    const dup = findDuplicateResearchRuleDraftFromRawMine(readRuleCandidateDraftsFromStorage(), detail.id)
-    if (dup) {
-      setIngestNote('该原矿档案的规则候选已存在。')
-      return
-    }
-    const row = buildRuleCandidateDraftFromRawMineArchive(detail)
-    setRuleDrafts((prev) => [row, ...ruleCandidateDraftRepo.normalizeList(prev)])
-    setIngestNote(`已写入本地规则候选（id=${row.id}）。envelope: source=raw_mine_archive。`)
-    setIngestFollowUp('rule')
-  }
-
-  function ingestTemplateFromArchive() {
-    if (!detail || !canIngestCandidates) return
-    setIngestErr('')
-    setIngestFollowUp(null)
-    const dup = findDuplicateResearchTemplateDraftFromRawMine(
-      readTemplateCandidateDraftsFromStorage(),
-      detail.id,
-    )
-    if (dup) {
-      setIngestNote('该原矿档案的模板候选已存在。')
-      return
-    }
-    const row = buildTemplateCandidateDraftFromRawMineArchive(detail)
-    setTemplateDrafts((prev) => [row, ...templateCandidateDraftRepo.normalizeList(prev)])
-    setIngestNote(`已写入本地模板候选（id=${row.id}）。envelope: source=raw_mine_archive。`)
-    setIngestFollowUp('template')
-  }
+  const mdPreview = useMemo(() => {
+    const raw = String(detail?.rawMarkdown || '')
+    if (!raw) return ''
+    return raw.length > 1400 ? `${raw.slice(0, 1400)}…` : raw
+  }, [detail])
 
   return (
     <div className="space-y-6">
@@ -218,7 +127,7 @@ export function RawMineArchivesPage(props: {
         <div>
           <div className="text-lg font-semibold">原矿档案库</div>
           <div className="mt-1 text-sm text-white/60">
-            RawMineArchive：完整 run Markdown 本地真源 + 派生 JSON（非 MiningPreset / 非候选）。
+            RawMineArchive：完整 run Markdown 本地真源 + 派生 JSON。长文请在「深读页」阅读（当前页仅快速预览）。
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -242,35 +151,6 @@ export function RawMineArchivesPage(props: {
 
       {err && <div className="rounded-lg border border-red-400/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">{err}</div>}
 
-      {(ingestErr || ingestNote || (!ingestErr && ingestFollowUp)) && (
-        <div className="rounded-xl border border-white/10 bg-black/30 p-4 text-sm">
-          {ingestErr && <div className="text-red-300">{ingestErr}</div>}
-          {ingestNote && <div className="text-emerald-200">{ingestNote}</div>}
-          {!ingestErr && ingestFollowUp && (
-            <div className="mt-3 flex flex-wrap gap-2 border-t border-white/10 pt-3">
-              {ingestFollowUp === 'topic' && props.onOpenResearchTopicCandidates && (
-                <button
-                  type="button"
-                  onClick={() => props.onOpenResearchTopicCandidates?.()}
-                  className="rounded-lg border border-cyan-400/30 bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25"
-                >
-                  前往研究选题候选
-                </button>
-              )}
-              {(ingestFollowUp === 'rule' || ingestFollowUp === 'template') && props.onOpenDimensionRefinement && (
-                <button
-                  type="button"
-                  onClick={() => props.onOpenDimensionRefinement?.()}
-                  className="rounded-lg border border-cyan-400/30 bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25"
-                >
-                  前往单维提炼台（规则/模板草案）
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
       <section className="grid gap-4 lg:grid-cols-[minmax(0,34%)_minmax(0,66%)]">
         <div className="rounded-xl border border-white/10 bg-white/5 p-4">
           <div className="text-sm font-semibold text-white/90">档案列表</div>
@@ -284,26 +164,47 @@ export function RawMineArchivesPage(props: {
             {items.map((it) => {
               const active = it.id === selectedId
               return (
-                <button
+                <div
                   key={it.id}
-                  type="button"
-                  onClick={() => setSelectedId(it.id)}
                   className={[
-                    'w-full rounded-lg border p-3 text-left transition',
-                    active ? 'border-cyan-400/35 bg-cyan-500/10' : 'border-white/10 bg-black/25 hover:bg-black/35',
+                    'rounded-lg border p-3 transition',
+                    active ? 'border-cyan-400/35 bg-cyan-500/10' : 'border-white/10 bg-black/25',
                   ].join(' ')}
                 >
-                  <div className="text-sm font-semibold text-white/90 line-clamp-2">{it.title}</div>
-                  <div className="mt-1 text-[11px] text-white/45">
-                    {it.presetKey} · {it.status}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(it.id)}
+                    className="w-full rounded-md text-left transition hover:bg-white/5"
+                  >
+                    <div className="text-sm font-semibold text-white/90 line-clamp-2">{it.title}</div>
+                    <div className="mt-1 text-[11px] text-white/45">
+                      {it.presetKey} · {it.status}
+                    </div>
+                    <div className="mt-1 font-mono text-[10px] text-white/50">
+                      job {it.jobId.slice(0, 10)}… / run {it.runId.slice(0, 12)}…
+                    </div>
+                    <div className="mt-1 text-[10px] text-white/40">
+                      {it.createdAt} → {it.updatedAt}
+                    </div>
+                  </button>
+                  <div className="mt-2 flex flex-wrap gap-2 border-t border-white/10 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => props.onOpenDetail(it.id)}
+                      className="rounded-md border border-cyan-500/30 bg-cyan-500/15 px-2 py-1 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/25"
+                    >
+                      打开深读页
+                    </button>
+                    <a
+                      href={absoluteDetailUrl(it.id)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-white/80 hover:bg-white/10"
+                    >
+                      新标签深读
+                    </a>
                   </div>
-                  <div className="mt-1 font-mono text-[10px] text-white/50">
-                    job {it.jobId.slice(0, 10)}… / run {it.runId.slice(0, 12)}…
-                  </div>
-                  <div className="mt-1 text-[10px] text-white/40">
-                    {it.createdAt} → {it.updatedAt}
-                  </div>
-                </button>
+                </div>
               )
             })}
           </div>
@@ -317,8 +218,25 @@ export function RawMineArchivesPage(props: {
             <div className="space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold text-white">详情</div>
+                  <div className="text-sm font-semibold text-white">详情（侧栏）</div>
                   <div className="mt-1 break-all font-mono text-[11px] text-white/50">{detail.id}</div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => props.onOpenDetail(detail.id)}
+                    className="rounded-lg border border-cyan-500/35 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25"
+                  >
+                    打开深读页
+                  </button>
+                  <a
+                    href={absoluteDetailUrl(detail.id)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white/90 hover:bg-white/15"
+                  >
+                    新标签深读
+                  </a>
                 </div>
               </div>
 
@@ -361,111 +279,40 @@ export function RawMineArchivesPage(props: {
                 <div>
                   <span className="text-white/40">presetKey</span> {detail.presetKey}
                 </div>
-                <div className="mt-1 font-mono">
+                <div className="mt-1 font-mono break-all">
                   <span className="text-white/40">jobId</span> {detail.jobId}
                 </div>
-                <div className="mt-1 font-mono">
+                <div className="mt-1 font-mono break-all">
                   <span className="text-white/40">runId</span> {detail.runId}
                 </div>
                 {detail.sessionKey ? (
-                  <div className="mt-1 font-mono">
+                  <div className="mt-1 font-mono break-all">
                     <span className="text-white/40">sessionKey</span> {detail.sessionKey}
                   </div>
                 ) : null}
               </div>
 
-              <div className="rounded-lg border border-white/10 bg-black/25 p-3">
-                <div className="text-xs font-semibold text-white/85">从原矿生成候选</div>
-                <p className="mt-1 text-[11px] leading-relaxed text-white/50">
-                  以 <code className="text-white/65">rawMarkdown</code> 为主文本；
-                  <code className="text-white/65">derivedJson</code> 仅作摘要辅助写入 summary / rule_text / template_text。
-                  选题候选额外写入 <code className="text-white/65">raw_mine_archive_id</code>；规则/模板写入 envelope{' '}
-                  <code className="text-white/65">source=raw_mine_archive</code>。同一档案同类候选不重复创建。
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={!canIngestCandidates}
-                    onClick={() => ingestTopicFromArchive()}
-                    className="rounded-md border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    生成选题候选
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canIngestCandidates}
-                    onClick={() => ingestRuleFromArchive()}
-                    className="rounded-md border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    生成规则候选
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canIngestCandidates}
-                    onClick={() => ingestTemplateFromArchive()}
-                    className="rounded-md border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    生成模板候选
-                  </button>
-                </div>
-              </div>
+              <RawMineArchiveCandidateActions
+                archive={detail}
+                archiveKey={detail.id}
+                onOpenResearchTopicCandidates={props.onOpenResearchTopicCandidates}
+                onOpenDimensionRefinement={props.onOpenDimensionRefinement}
+              />
 
-              <div className="flex flex-wrap gap-2 border-b border-white/10 pb-2">
-                <button
-                  type="button"
-                  onClick={() => setBodyTab('markdown')}
-                  className={[
-                    'rounded-md px-3 py-1.5 text-xs font-semibold',
-                    bodyTab === 'markdown' ? 'bg-cyan-500/25 text-cyan-100' : 'bg-white/5 text-white/70 hover:bg-white/10',
-                  ].join(' ')}
-                >
-                  Markdown 原文
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBodyTab('json')}
-                  className={[
-                    'rounded-md px-3 py-1.5 text-xs font-semibold',
-                    bodyTab === 'json' ? 'bg-cyan-500/25 text-cyan-100' : 'bg-white/5 text-white/70 hover:bg-white/10',
-                  ].join(' ')}
-                >
-                  派生 JSON
-                </button>
-              </div>
-
-              {bodyTab === 'markdown' && (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setMdView('render')}
-                      className={[
-                        'rounded-md px-2.5 py-1 text-xs',
-                        mdView === 'render' ? 'bg-cyan-500/20 text-cyan-100' : 'border border-white/10 text-white/65',
-                      ].join(' ')}
-                    >
-                      渲染
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMdView('raw')}
-                      className={[
-                        'rounded-md px-2.5 py-1 text-xs',
-                        mdView === 'raw' ? 'bg-cyan-500/20 text-cyan-100' : 'border border-white/10 text-white/65',
-                      ].join(' ')}
-                    >
-                      Raw
-                    </button>
-                  </div>
-                  <ResearchRunContentPanel view={mdView} markdown={detail.rawMarkdown || ''} />
-                </div>
-              )}
-
-              {bodyTab === 'json' && (
-                <pre className="max-h-[min(70vh,720px)] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-white/10 bg-black/40 p-4 font-mono text-[11px] leading-relaxed text-emerald-100/90">
-                  {jsonPretty}
+              <div className="rounded-lg border border-amber-400/20 bg-amber-500/5 p-3">
+                <div className="text-xs font-semibold text-amber-100/90">Markdown 快速预览（非主阅读）</div>
+                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-white/55">
+                  {mdPreview || '（空）'}
                 </pre>
-              )}
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+                <div className="text-xs font-semibold text-white/80">派生 JSON 预览（截断）</div>
+                <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-emerald-100/80">
+                  {jsonPreview || '{}'}
+                </pre>
+                <p className="mt-2 text-[10px] text-white/40">完整 JSON 请在深读页查看。</p>
+              </div>
             </div>
           )}
         </div>

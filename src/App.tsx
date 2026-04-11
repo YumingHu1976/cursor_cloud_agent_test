@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ForgeWorkbench } from './pages/ForgeWorkbench'
 import { AssetsOverviewPage } from './pages/AssetsOverviewPage'
 import { TopNav, type TopNavItemId } from './components/TopNav'
@@ -12,11 +12,31 @@ import { PromptArchiveDetailPage } from './pages/PromptArchiveDetailPage'
 import { DimensionRefinementPage } from './pages/DimensionRefinementPage'
 import { MiningTasksPage } from './pages/MiningTasksPage'
 import { MiningPresetsPage } from './pages/MiningPresetsPage'
+import {
+  isRawMineArchivesPath,
+  parseRawMineArchiveIdFromPathname,
+  RAW_MINE_ARCHIVES_LIST_PATH,
+  rawMineArchiveDetailPath,
+} from './lib/rawMineArchiveUrl'
+import { RawMineArchiveDetailPage } from './pages/RawMineArchiveDetailPage'
 import { RawMineArchivesPage } from './pages/RawMineArchivesPage'
 import { ResearchJobsPage } from './pages/ResearchJobsPage'
 import { ResearchTopicCandidatesPage } from './pages/ResearchTopicCandidatesPage'
 
 type PromptArchiveNav = { mode: 'list' } | { mode: 'detail'; id: string }
+type RawMineArchiveNav = { mode: 'list' } | { mode: 'detail'; id: string }
+
+function readInitialRawMineNav(): RawMineArchiveNav {
+  if (typeof window === 'undefined') return { mode: 'list' }
+  const id = parseRawMineArchiveIdFromPathname(window.location.pathname)
+  return id ? { mode: 'detail', id } : { mode: 'list' }
+}
+
+function readInitialActiveFromPath(): TopNavItemId {
+  if (typeof window === 'undefined') return 'forge'
+  if (isRawMineArchivesPath(window.location.pathname)) return 'rawMineArchives'
+  return 'forge'
+}
 
 export default function App() {
   const navItems = useMemo(
@@ -101,14 +121,38 @@ export default function App() {
     [],
   )
 
-  const [active, setActive] = useState<TopNavItemId>('forge')
+  const [active, setActive] = useState<TopNavItemId>(readInitialActiveFromPath)
   const [promptArchiveNav, setPromptArchiveNav] = useState<PromptArchiveNav>({
     mode: 'list',
   })
+  const [rawMineArchiveNav, setRawMineArchiveNav] = useState<RawMineArchiveNav>(readInitialRawMineNav)
+
+  useEffect(() => {
+    const onPop = () => {
+      const p = window.location.pathname
+      if (!isRawMineArchivesPath(p)) return
+      const id = parseRawMineArchiveIdFromPathname(p)
+      setActive('rawMineArchives')
+      setRawMineArchiveNav(id ? { mode: 'detail', id } : { mode: 'list' })
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
 
   const goNav = (id: TopNavItemId) => {
     setActive(id)
     if (id === 'promptArchives') setPromptArchiveNav({ mode: 'list' })
+    if (id === 'rawMineArchives') {
+      setRawMineArchiveNav({ mode: 'list' })
+      if (typeof window !== 'undefined' && window.history) {
+        window.history.replaceState({}, '', RAW_MINE_ARCHIVES_LIST_PATH)
+      }
+    }
+    if (typeof window !== 'undefined' && window.history && id !== 'rawMineArchives') {
+      if (isRawMineArchivesPath(window.location.pathname)) {
+        window.history.replaceState({}, '', '/')
+      }
+    }
   }
 
   return (
@@ -143,7 +187,7 @@ export default function App() {
         {active === 'assets' && (
           <AssetsOverviewPage
             onBackToForge={() => setActive('forge')}
-            onNavigate={(id) => setActive(id)}
+            onNavigate={(id) => goNav(id)}
           />
         )}
         {active === 'agentProfiles' && (
@@ -174,12 +218,34 @@ export default function App() {
             onOpenMiningPresets={() => setActive('miningPresets')}
             onOpenDimensionRefinement={() => setActive('dimensionRefinement')}
             onOpenResearchTopicCandidates={() => setActive('researchTopicCandidates')}
-            onOpenRawMineArchives={() => setActive('rawMineArchives')}
+            onOpenRawMineArchives={() => goNav('rawMineArchives')}
           />
         )}
-        {active === 'rawMineArchives' && (
+        {active === 'rawMineArchives' && rawMineArchiveNav.mode === 'list' && (
           <RawMineArchivesPage
             onBackToForge={() => setActive('forge')}
+            onOpenResearchTopicCandidates={() => setActive('researchTopicCandidates')}
+            onOpenDimensionRefinement={() => setActive('dimensionRefinement')}
+            onOpenDetail={(archiveId) => {
+              const id = String(archiveId || '').trim()
+              if (!id) return
+              setRawMineArchiveNav({ mode: 'detail', id })
+              window.history.pushState({}, '', rawMineArchiveDetailPath(id))
+            }}
+          />
+        )}
+        {active === 'rawMineArchives' && rawMineArchiveNav.mode === 'detail' && (
+          <RawMineArchiveDetailPage
+            archiveId={rawMineArchiveNav.id}
+            onBackToList={() => {
+              setRawMineArchiveNav({ mode: 'list' })
+              window.history.pushState({}, '', RAW_MINE_ARCHIVES_LIST_PATH)
+            }}
+            onBackToForge={() => {
+              setRawMineArchiveNav({ mode: 'list' })
+              setActive('forge')
+              window.history.replaceState({}, '', '/')
+            }}
             onOpenResearchTopicCandidates={() => setActive('researchTopicCandidates')}
             onOpenDimensionRefinement={() => setActive('dimensionRefinement')}
           />
