@@ -26,7 +26,16 @@ export type ResearchRunItem = {
   status: string
   startedAt: string | null
   finishedAt: string | null
+  durationMs?: number | null
   summary: string
+}
+
+export type ResearchRunTriggerData = {
+  triggered: boolean
+  accepted?: boolean
+  upstreamOk?: boolean
+  runId?: string
+  upstream?: unknown
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<ApiResp<T>> {
@@ -79,9 +88,7 @@ export async function patchJob(
   })
 }
 
-export async function runJob(
-  id: string,
-): Promise<ApiResp<{ job: ResearchJob; run: { runId: string } }>> {
+export async function runJob(id: string): Promise<ApiResp<ResearchRunTriggerData>> {
   return requestJson(`/api/research/jobs/${encodeURIComponent(id)}/run`, { method: 'POST' })
 }
 
@@ -96,7 +103,7 @@ export async function deleteJob(id: string): Promise<ApiResp<{ job: ResearchJob 
   return requestJson(`/api/research/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
-export async function cronStatus(): Promise<ApiResp<{ ok: boolean; preview: string }>> {
+export async function cronStatus(): Promise<ApiResp<Record<string, unknown>>> {
   return requestJson('/api/research/cron/status')
 }
 

@@ -29,6 +29,21 @@ function normalizeScheduleType(x) {
   return s === 'every' ? 'every' : s === 'at' ? 'at' : 'cron'
 }
 
+/**
+ * OpenClaw Admin API：run 可能立即返回 accepted/upstream，不保证带 runId。
+ * 触发成功：accepted === true 或 upstream.ok === true（或 success 且未显式拒绝）。
+ */
+function normalizeRunTriggerBody(upstream) {
+  const u = upstream && typeof upstream === 'object' ? upstream : {}
+  const accepted = u.accepted === true
+  const upstreamOk = u.upstream && typeof u.upstream === 'object' && u.upstream.ok === true
+  const triggered = accepted || upstreamOk
+
+  const runId = String(u.runId || u.run_id || u.run?.id || '').trim()
+
+  return { triggered, accepted, upstreamOk, runId, upstream: u }
+}
+
 export function registerResearchRoutes(app) {
   const adminCfg = loadOpenClawAdminConfig(process.env)
 
@@ -157,7 +172,14 @@ export function registerResearchRoutes(app) {
       const id = String(req.params.id || '').trim()
       const r = await runJob(adminCfg, id)
       if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
-      return ok(res, { upstream: r.data })
+      const norm = normalizeRunTriggerBody(r.data)
+      return ok(res, {
+        triggered: norm.triggered,
+        accepted: norm.accepted,
+        upstreamOk: norm.upstreamOk,
+        ...(norm.runId ? { runId: norm.runId } : {}),
+        upstream: norm.upstream,
+      })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_run_error', msg)

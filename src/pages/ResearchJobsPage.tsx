@@ -11,6 +11,38 @@ import {
   type ResearchRunItem,
 } from '../services/research/client'
 
+function mapAdminRunRow(x: unknown): ResearchRunItem {
+  const r = x && typeof x === 'object' ? (x as Record<string, unknown>) : {}
+  const id = String(r.id ?? r.runId ?? r.run_id ?? '').trim()
+  const started =
+    typeof r.startedAt === 'string'
+      ? r.startedAt
+      : typeof r.started_at === 'string'
+        ? r.started_at
+        : null
+  const finished =
+    typeof r.finishedAt === 'string'
+      ? r.finishedAt
+      : typeof r.finished_at === 'string'
+        ? r.finished_at
+        : null
+  const dur =
+    typeof r.durationMs === 'number'
+      ? r.durationMs
+      : typeof r.duration_ms === 'number'
+        ? r.duration_ms
+        : null
+  const summary = typeof r.summary === 'string' ? r.summary : ''
+  return {
+    runId: id,
+    status: String(r.status ?? '').trim(),
+    startedAt: started,
+    finishedAt: finished,
+    durationMs: dur,
+    summary,
+  }
+}
+
 export function ResearchJobsPage(props: { onBackToForge: () => void }) {
   const [loading, setLoading] = useState(false)
   const [items, setItems] = useState<ResearchJob[]>([])
@@ -23,6 +55,16 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
   const [runsLoading, setRunsLoading] = useState(false)
   const [runs, setRuns] = useState<ResearchRunItem[]>([])
   const [runsNote, setRunsNote] = useState<string>('')
+
+  const latestRunFromList = useMemo(() => {
+    const row = runs[0]
+    if (!row || !row.runId) return null
+    return {
+      lastRunId: row.runId,
+      lastRunAt: row.startedAt || '-',
+      lastRunStatus: row.status || '-',
+    }
+  }, [runs])
 
   const [err, setErr] = useState<string>('')
   const [note, setNote] = useState<string>('')
@@ -57,7 +99,14 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
     setNote('')
     const r = await cronStatus()
     if (!r.ok) return setErr(`${r.error.code}: ${r.error.message}`)
-    setNote(`cron status: ${r.data.preview || '(empty)'}`)
+    const d = r.data as Record<string, unknown> | null
+    const line =
+      d && typeof d.preview === 'string'
+        ? d.preview
+        : d && typeof d === 'object'
+          ? JSON.stringify(d).slice(0, 500)
+          : String(d ?? '')
+    setNote(`cron status: ${line || '(empty)'}`)
   }
 
   async function refreshRuns(jobId: string) {
@@ -71,7 +120,9 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
         setRunsNote(`${r.error.code}: ${r.error.message}`)
         return
       }
-      setRuns((r.data as any).runs || [])
+      const raw = (r.data as { runs?: unknown[] })?.runs
+      const arr = Array.isArray(raw) ? raw : []
+      setRuns(arr.map((row) => mapAdminRunRow(row)))
       setRunsNote('')
     } finally {
       setRunsLoading(false)
@@ -108,9 +159,16 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
     setNote('')
     const r = await runJob(job.id)
     if (!r.ok) return setErr(`${r.error.code}: ${r.error.message}`)
-    setNote(`已入队 run：${r.data.run.runId || '(unknown)'}`)
+    const triggered = Boolean(r.data.triggered)
+    if (triggered) {
+      setNote('已触发（运行已受理）。约 1.5 秒后自动刷新 runs…')
+    } else {
+      setNote('调用已返回，但未确认受理（请点「刷新 runs」或检查 upstream）。')
+    }
     await refresh()
-    await refreshRuns(job.id)
+    window.setTimeout(() => {
+      void refreshRuns(job.id)
+    }, 1500)
   }
 
   async function onDelete(job: ResearchJob) {
@@ -329,9 +387,20 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
                   <Field label="enabled" value={String(selected.enabled)} />
                   <Field label="schedule" value={`${selected.scheduleType}:${selected.scheduleValue}`} />
                   <Field label="timezone" value={selected.timezone} />
-                  <Field label="lastRunId" value={selected.lastRunId || '-'} />
-                  <Field label="lastRunAt" value={selected.lastRunAt || '-'} />
-                  <Field label="lastRunStatus" value={selected.lastRunStatus || '-'} />
+                  <Field
+                    label="lastRunId"
+                    value={latestRunFromList ? latestRunFromList.lastRunId : selected.lastRunId || '-'}
+                  />
+                  <Field
+                    label="lastRunAt"
+                    value={latestRunFromList ? latestRunFromList.lastRunAt : selected.lastRunAt || '-'}
+                  />
+                  <Field
+                    label="lastRunStatus"
+                    value={
+                      latestRunFromList ? latestRunFromList.lastRunStatus : selected.lastRunStatus || '-'
+                    }
+                  />
                 </div>
               </div>
 
@@ -357,9 +426,9 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
                       暂无可展示的 runs（或 OpenClaw 输出暂不可结构化解析）。
                     </div>
                   )}
-                  {runs.map((r) => (
+                  {runs.map((r, idx) => (
                     <div
-                      key={r.runId || Math.random()}
+                      key={r.runId || `run-${idx}`}
                       className="rounded-lg border border-white/10 bg-black/20 p-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -370,6 +439,9 @@ export function ResearchJobsPage(props: { onBackToForge: () => void }) {
                         <div className="mt-1 text-xs text-white/60">
                           {r.startedAt || '-'} → {r.finishedAt || '-'}
                         </div>
+                      )}
+                      {r.durationMs != null && (
+                        <div className="mt-1 text-xs text-white/60">durationMs: {String(r.durationMs)}</div>
                       )}
                       {r.summary && (
                         <div className="mt-2 whitespace-pre-wrap text-sm text-white/80">
