@@ -54,6 +54,7 @@ function profileToForm(p: MiningPromptRefinementProfile): Omit<
 export function MiningPromptRefinementProfilesPage(props: {
   onBackToForge: () => void
   onOpenResearch?: () => void
+  onOpenRefinementConsole?: () => void
 }) {
   const [items, setItems] = useState<MiningPromptRefinementProfile[]>([])
   const [loading, setLoading] = useState(true)
@@ -232,8 +233,27 @@ export function MiningPromptRefinementProfilesPage(props: {
         storageKey={STORAGE_HINT}
         inventoryLine={`服务端共 ${items.length} 条（含内置 + 自建）`}
         modeDescription={modeDescription}
-        hint="把一次熔炼结果显式反推为「候选」下一轮内容向挖矿 Prompt；不自动写回 MiningPreset。仅已发布可在定时研究页执行。"
+        hint="本页管理「怎么反推」的工艺定义。要显式选基线 preset + 熔炼记录并执行，请使用顶栏「反推执行台」。不自动写回 MiningPreset。"
       />
+
+      <div className="rounded-lg border border-violet-500/25 bg-violet-950/[0.15] px-3 py-2 text-[11px] leading-relaxed text-violet-100/90">
+        本页用于<strong className="text-white/85">编辑反推工艺</strong>（system / user 模板与发布状态）。
+        {props.onOpenRefinementConsole ? (
+          <>
+            {' '}
+            <button
+              type="button"
+              className="font-semibold text-lime-200 underline decoration-lime-500/50 hover:text-lime-100"
+              onClick={() => props.onOpenRefinementConsole?.()}
+            >
+              前往反推执行台
+            </button>
+            以执行反推。
+          </>
+        ) : (
+          ' 执行反推请前往顶栏「反推执行台」。'
+        )}
+      </div>
 
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -259,6 +279,15 @@ export function MiningPromptRefinementProfilesPage(props: {
               前往定时研究
             </button>
           )}
+          {props.onOpenRefinementConsole ? (
+            <button
+              type="button"
+              onClick={() => props.onOpenRefinementConsole?.()}
+              className="rounded-lg border border-lime-500/35 bg-lime-500/10 px-3 py-2 text-sm text-lime-100 hover:bg-lime-500/15"
+            >
+              反推执行台
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => void load()}

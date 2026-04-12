@@ -90,6 +90,10 @@ import {
   updateCorpusSource,
 } from './corpusSourcesStore.mjs'
 import { queryCorpusSource, readCorpusFilesForSmelt } from './corpusSourceQuery.mjs'
+import {
+  appendSmeltExecutionHistory,
+  listSmeltExecutionsByJob,
+} from './smeltExecutionsHistoryStore.mjs'
 
 function ok(res, data) {
   return res.json({ ok: true, data })
@@ -1299,7 +1303,7 @@ export function registerResearchRoutes(app) {
         })),
       }
 
-      return ok(res, {
+      const smeltPayload = {
         jobId: p.jobId,
         selectedCount: p.resolvedFiles.length,
         resolvedFiles: p.resolvedFiles,
@@ -1323,10 +1327,31 @@ export function registerResearchRoutes(app) {
         contentDimensionSchemaSnapshot,
         message: '已生成最小熔炼草案',
         ...(p.corpusSourceSummary ? { corpusSourceSummary: p.corpusSourceSummary } : {}),
-      })
+      }
+      try {
+        await appendSmeltExecutionHistory(jobId, smeltPayload)
+      } catch {
+        /* 历史写入失败不阻断熔炼主流程 */
+      }
+      return ok(res, smeltPayload)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_smelt_executions_error', msg)
+    }
+  })
+
+  /**
+   * 列出某任务已记录的熔炼执行结果（新→旧），供反推执行台选择。
+   */
+  app.get('/api/research/jobs/:jobId/smelt-executions', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '').trim()
+      if (!jobId) return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
+      const items = await listSmeltExecutionsByJob(jobId)
+      return ok(res, { items })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'smelt_executions_list_error', msg)
     }
   })
 

@@ -211,6 +211,7 @@ export function ResearchJobsPage(props: {
   onOpenSmeltPromptProfiles?: () => void
   onOpenContentDimensionSchemas?: () => void
   onOpenMiningPromptRefinementProfiles?: () => void
+  onOpenMiningPromptRefinementConsole?: () => void
   onOpenMiningPromptCandidates?: () => void
   onOpenEvaluationBenchmarkSets?: () => void
   onOpenCorpusSources?: () => void
@@ -1431,6 +1432,15 @@ export function ResearchJobsPage(props: {
               onClick={() => props.onOpenMiningPromptRefinementProfiles?.()}
             >
               挖矿 Prompt 反推
+            </button>
+          )}
+          {props.onOpenMiningPromptRefinementConsole && (
+            <button
+              type="button"
+              className="rounded-md border border-lime-500/30 bg-lime-500/10 px-2.5 py-1 text-[11px] text-lime-100 hover:bg-lime-500/15"
+              onClick={() => props.onOpenMiningPromptRefinementConsole?.()}
+            >
+              反推执行台
             </button>
           )}
           {props.onOpenMiningPromptCandidates && (

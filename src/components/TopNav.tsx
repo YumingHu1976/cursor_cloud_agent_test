@@ -10,6 +10,7 @@ export type TopNavItemId =
   | 'smeltPromptProfiles'
   | 'contentDimensionSchemas'
   | 'miningPromptRefinementProfiles'
+  | 'miningPromptRefinementConsole'
   | 'miningPromptCandidates'
   | 'evaluationBenchmarkSets'
   | 'corpusSources'

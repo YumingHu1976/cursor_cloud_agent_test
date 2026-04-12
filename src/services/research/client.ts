@@ -363,6 +363,20 @@ export async function postSmeltExecutions(
   })
 }
 
+/** GET /api/research/jobs/:jobId/smelt-executions — 熔炼成功历史（供反推执行台） */
+export type SmeltExecutionHistoryEntry = {
+  id: string
+  jobId: string
+  createdAt: string
+  execution: SmeltExecutionResult
+}
+
+export async function listSmeltExecutionsForJob(
+  jobId: string,
+): Promise<ApiResp<{ items: SmeltExecutionHistoryEntry[] }>> {
+  return requestJson(`/api/research/jobs/${encodeURIComponent(jobId)}/smelt-executions`)
+}
+
 export async function listCorpusSources(): Promise<ApiResp<{ items: CorpusSource[] }>> {
   return requestJson('/api/research/corpus-sources')
 }
