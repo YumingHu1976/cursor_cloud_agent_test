@@ -859,7 +859,6 @@ export function ResearchJobsPage(props: {
   const [note, setNote] = useState<string>('')
   const [followUp, setFollowUp] = useState<null | 'rule' | 'template' | 'topic' | 'rawMine'>(null)
 
-  const [createOpen, setCreateOpen] = useState(false)
   const [presetMetas, setPresetMetas] = useState<ResearchPresetMeta[]>([])
   const [presetsBusy, setPresetsBusy] = useState(true)
   const [presetsErr, setPresetsErr] = useState('')
@@ -1040,9 +1039,10 @@ export function ResearchJobsPage(props: {
         return
       }
       setErr('')
-      setItems(r.data.items || [])
-      const first = r.data.items?.[0]?.id || ''
-      setSelectedId((cur) => cur || first)
+      const list = r.data.items || []
+      setItems(list)
+      // 仅保留仍存在的选中项；不自动选中首条，以便右侧默认进入「新建任务」模式
+      setSelectedId((cur) => (cur && list.some((x) => x.id === cur) ? cur : ''))
     } finally {
       setLoading(false)
     }
@@ -1144,8 +1144,9 @@ export function ResearchJobsPage(props: {
     })
     if (!r.ok) return setErr(`创建任务失败：${r.error.code}: ${r.error.message}`)
     setNote(r.data.note || '已创建。')
-    setCreateOpen(false)
+    const newId = r.data.job?.id?.trim() || ''
     await refresh()
+    if (newId) setSelectedId(newId)
   }
 
   async function onToggleEnabled(job: ResearchJob) {
@@ -1246,7 +1247,12 @@ export function ResearchJobsPage(props: {
           <button
             type="button"
             className="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/15"
-            onClick={() => setCreateOpen(true)}
+            onClick={() => {
+              setSelectedId('')
+              setErr('')
+              setNote('')
+              setFollowUp(null)
+            }}
           >
             新建任务
           </button>
@@ -1553,7 +1559,9 @@ export function ResearchJobsPage(props: {
                   onClick={() => setSelectedId(it.id)}
                   className={[
                     'w-full rounded-lg border p-3 text-left transition',
-                    active ? 'border-white/20 bg-white/10' : 'border-white/10 bg-black/20 hover:bg-black/30',
+                    active
+                      ? 'border-cyan-400/55 bg-cyan-500/[0.22] ring-1 ring-cyan-400/35 shadow-[0_0_0_1px_rgba(34,211,238,0.12)]'
+                      : 'border-white/10 bg-black/20 hover:bg-black/30',
                   ].join(' ')}
                 >
                   <div className="flex items-center justify-between gap-3">
@@ -1581,14 +1589,12 @@ export function ResearchJobsPage(props: {
         </div>
 
         <div className="rounded-xl border border-white/10 bg-white/5 p-4">
-          <details
-            open={createOpen}
-            onToggle={(e) => setCreateOpen((e.target as HTMLDetailsElement).open)}
-            className="rounded-xl border border-white/10 bg-black/10 p-4"
-          >
-            <summary className="cursor-pointer text-sm font-semibold text-white/80">
-              新建任务（仅选 MiningPreset / presetKey；完整 prompt 在「挖矿模板库」编辑）
-            </summary>
+          {!selected ? (
+            <div className="rounded-xl border border-white/10 bg-black/10 p-4">
+              <div className="text-sm font-semibold text-white/90">新建任务</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-white/50">
+                仅选 MiningPreset（presetKey）与调度字段；完整 prompt 在「挖矿模板库」编辑。左侧点一条已有任务可切换到任务详情。
+              </p>
             {presetsErr && <div className="mt-3 text-xs text-red-300">{presetsErr}</div>}
             {presetsBusy && !presetsErr && (
               <div className="mt-3 text-xs text-white/50">正在加载研究模板…</div>
@@ -1655,14 +1661,7 @@ export function ResearchJobsPage(props: {
                 />
               </label>
             </div>
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 hover:bg-white/10"
-                onClick={() => setCreateOpen(false)}
-              >
-                取消
-              </button>
+            <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 className="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
@@ -1672,20 +1671,32 @@ export function ResearchJobsPage(props: {
                 创建
               </button>
             </div>
-          </details>
-
-          {!selected && (
-            <div className="mt-4 rounded-md border border-dashed border-white/10 bg-black/20 p-6 text-sm text-white/60">
-              请选择左侧任务查看详情与 runs。
             </div>
-          )}
+          ) : null}
 
-          {selected && (
-            <div className="mt-4 space-y-4">
+          {selected ? (
+            <div className="space-y-4">
               <div className="rounded-xl border border-white/10 bg-black/20 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-sm font-semibold">任务详情</div>
-                  <div className="flex items-center gap-2">
+                  <div className="min-w-0 text-sm font-semibold text-white/90">
+                    任务详情
+                    <span className="mt-0.5 block truncate text-xs font-normal text-white/55">
+                      {selected.name || selected.id}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 hover:bg-white/10"
+                      onClick={() => {
+                        setSelectedId('')
+                        setErr('')
+                        setNote('')
+                        setFollowUp(null)
+                      }}
+                    >
+                      新建任务
+                    </button>
                     <button
                       type="button"
                       className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 hover:bg-white/10"
@@ -3587,7 +3598,7 @@ export function ResearchJobsPage(props: {
                 </div>
               </div>
             </div>
-          )}
+          ) : null}
         </div>
       </section>
     </div>
