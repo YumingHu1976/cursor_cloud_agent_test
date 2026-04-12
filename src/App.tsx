@@ -32,6 +32,7 @@ import {
   researchRunDetailPath,
   ResearchRunDetailPage,
 } from './pages/ResearchRunDetailPage'
+import { MINING_PRESET_OPEN_KEY } from './lib/miningPresetDeepLink'
 import { ResearchJobsPage } from './pages/ResearchJobsPage'
 import { ResearchTopicCandidatesPage } from './pages/ResearchTopicCandidatesPage'
 
@@ -220,6 +221,18 @@ export default function App() {
     jobId: string
     runId: string
   } | null>(readInitialResearchRunDetail)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    try {
+      if (parseResearchRunDetailFromPathname(window.location.pathname)) return
+      if (isRawMineArchivesPath(window.location.pathname)) return
+      const k = sessionStorage.getItem(MINING_PRESET_OPEN_KEY)?.trim()
+      if (k) setActive('miningPresets')
+    } catch {
+      /* ignore */
+    }
+  }, [])
 
   useEffect(() => {
     const onPop = () => {

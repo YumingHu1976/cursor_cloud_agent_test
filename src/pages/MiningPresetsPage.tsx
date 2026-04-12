@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LibraryContextSummary } from '../components/LibraryContextSummary'
 import { AssetIdentityMeta } from '../components/AssetIdentityMeta'
+import { MINING_PRESET_OPEN_KEY } from '../lib/miningPresetDeepLink'
 import {
   createMiningPreset,
   deleteMiningPreset,
@@ -76,12 +77,43 @@ export function MiningPresetsPage(props: {
       setSelectedKey('')
       setForm(emptyForm())
       setDirty(false)
+      try {
+        sessionStorage.removeItem(MINING_PRESET_OPEN_KEY)
+      } catch {
+        /* ignore */
+      }
       return
     }
-    setSelectedKey((cur) => {
-      const exists = cur && list.some((x) => x.key === cur)
-      return exists ? cur : list[0].key
-    })
+    let deepKey = ''
+    try {
+      deepKey = sessionStorage.getItem(MINING_PRESET_OPEN_KEY)?.trim() || ''
+    } catch {
+      deepKey = ''
+    }
+    if (deepKey && list.some((x) => x.key === deepKey)) {
+      guardCreateRef.current = false
+      setMode('browse')
+      setSelectedKey(deepKey)
+      const row = list.find((x) => x.key === deepKey)
+      if (row) setForm(presetToForm(row))
+      try {
+        sessionStorage.removeItem(MINING_PRESET_OPEN_KEY)
+      } catch {
+        /* ignore */
+      }
+    } else {
+      if (deepKey) {
+        try {
+          sessionStorage.removeItem(MINING_PRESET_OPEN_KEY)
+        } catch {
+          /* ignore */
+        }
+      }
+      setSelectedKey((cur) => {
+        const exists = cur && list.some((x) => x.key === cur)
+        return exists ? cur : list[0].key
+      })
+    }
     setDirty(false)
   }, [])
 

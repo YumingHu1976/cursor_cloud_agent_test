@@ -33,6 +33,8 @@ import {
   readRuleCandidateDraftsFromStorage,
   readTemplateCandidateDraftsFromStorage,
 } from '../lib/researchCandidateDedupe'
+import { openMiningPresetLibraryInNewTab } from '../lib/miningPresetDeepLink'
+import { getResearchJobScheduleDisplay } from '../lib/researchJobScheduleDisplay'
 import { deriveResearchJobsWorkflowSuggestion } from '../lib/researchWorkflowSuggestions'
 import { ResearchRunContentPanel, type RunBodyView } from '../components/ResearchRunContentPanel'
 import { researchRunDetailPath } from './ResearchRunDetailPage'
@@ -354,6 +356,18 @@ export function ResearchJobsPage(props: {
     if (!selected?.presetKey) return null
     return miningPresetsAll.find((p) => p.key === selected.presetKey) || null
   }, [miningPresetsAll, selected?.presetKey])
+
+  const selectedScheduleDisplay = useMemo(
+    () =>
+      selected
+        ? getResearchJobScheduleDisplay({
+            scheduleType: selected.scheduleType,
+            scheduleValue: selected.scheduleValue,
+            timezone: selected.timezone,
+          })
+        : null,
+    [selected?.id, selected?.scheduleType, selected?.scheduleValue, selected?.timezone],
+  )
 
   const smeltFilePickTotal = remoteCheckedIds.size + corpusCheckedPaths.size
 
@@ -1677,12 +1691,12 @@ export function ResearchJobsPage(props: {
           {selected ? (
             <div className="space-y-4">
               <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0 text-sm font-semibold text-white/90">
-                    任务详情
-                    <span className="mt-0.5 block truncate text-xs font-normal text-white/55">
-                      {selected.name || selected.id}
-                    </span>
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-white/45">研究任务</div>
+                    <h2 className="mt-1 truncate text-lg font-semibold text-white">
+                      {selected.name?.trim() || selected.id}
+                    </h2>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -1721,28 +1735,124 @@ export function ResearchJobsPage(props: {
                     </button>
                   </div>
                 </div>
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <Field label="id" value={selected.id} />
-                  <Field label="openclawJobId" value={selected.openclawJobId || '(unknown)'} />
-                  <Field label="presetKey" value={selected.presetKey} />
-                  <Field label="enabled" value={String(selected.enabled)} />
-                  <Field label="schedule" value={`${selected.scheduleType}:${selected.scheduleValue}`} />
-                  <Field label="timezone" value={selected.timezone} />
-                  <Field
-                    label="lastRunId（runs 最新优先）"
-                    value={latestRunFromList ? latestRunFromList.lastRunId : selected.lastRunId || '-'}
-                  />
-                  <Field
-                    label="lastRunAt（runs 最新优先）"
-                    value={latestRunFromList ? latestRunFromList.lastRunAt : selected.lastRunAt || '-'}
-                  />
-                  <Field
-                    label="lastRunStatus（runs 最新优先）"
-                    value={
-                      latestRunFromList ? latestRunFromList.lastRunStatus : selected.lastRunStatus || '-'
-                    }
-                  />
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-lg border border-teal-500/25 bg-teal-950/20 p-3 sm:col-span-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-teal-200/80">
+                      使用的挖矿模板（MiningPreset）
+                    </div>
+                    {selected.presetKey ? (
+                      <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                        <button
+                          type="button"
+                          title="在新标签页打开挖矿模板库并选中该模板（若列表中存在）"
+                          className="w-fit text-left text-sm font-semibold text-teal-100 underline decoration-teal-400/50 hover:text-white"
+                          onClick={() => openMiningPresetLibraryInNewTab(selected.presetKey)}
+                        >
+                          {selectedMiningPreset?.name?.trim() || selected.presetKey}
+                        </button>
+                        {props.onOpenMiningPresets ? (
+                          <button
+                            type="button"
+                            className="w-fit text-left text-[11px] text-white/50 underline hover:text-white/70"
+                            onClick={() => props.onOpenMiningPresets?.()}
+                          >
+                            在当前页打开模板库
+                          </button>
+                        ) : null}
+                        <span className="font-mono text-[10px] text-white/40">key：{selected.presetKey}</span>
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-xs text-amber-200/85">未绑定 presetKey，无法关联挖矿模板。</p>
+                    )}
+                  </div>
+
+                  <div className="rounded-lg border border-white/10 bg-black/30 p-3 sm:col-span-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-white/45">执行频率</div>
+                    {selectedScheduleDisplay ? (
+                      <>
+                        <p className="mt-2 text-sm font-medium leading-snug text-white/90">
+                          {selectedScheduleDisplay.primary}
+                        </p>
+                        <p className="mt-1 text-[11px] leading-relaxed text-white/45">
+                          {selectedScheduleDisplay.secondary}
+                        </p>
+                      </>
+                    ) : null}
+                  </div>
+
+                  <div className="rounded-lg border border-white/10 bg-black/30 p-3">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-white/45">当前状态</div>
+                    <div className="mt-2">
+                      <span
+                        className={[
+                          'inline-flex rounded-full px-2.5 py-1 text-xs font-semibold',
+                          selected.enabled
+                            ? 'bg-emerald-500/20 text-emerald-100 ring-1 ring-emerald-400/35'
+                            : 'bg-white/10 text-white/65 ring-1 ring-white/15',
+                        ].join(' ')}
+                      >
+                        {selected.enabled ? '已启用' : '已停用'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-white/10 bg-black/30 p-3">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-white/45">最近执行</div>
+                    <div className="mt-2 text-sm text-white/85">
+                      {(() => {
+                        const at = latestRunFromList?.lastRunAt || selected.lastRunAt
+                        const st = latestRunFromList?.lastRunStatus || selected.lastRunStatus
+                        const atStr =
+                          at && String(at).trim()
+                            ? Number.isFinite(Date.parse(String(at)))
+                              ? new Date(String(at)).toLocaleString('zh-CN')
+                              : String(at)
+                            : '—'
+                        return (
+                          <>
+                            <div>{atStr}</div>
+                            <div className="mt-1 text-[11px] text-white/50">状态：{st?.trim() || '—'}</div>
+                          </>
+                        )
+                      })()}
+                    </div>
+                  </div>
                 </div>
+
+                <details className="group mt-4 rounded-lg border border-white/10 bg-black/25">
+                  <summary className="cursor-pointer list-none px-3 py-2 text-xs text-white/60 marker:content-none [&::-webkit-details-marker]:hidden">
+                    <span className="group-open:text-white/75">高级信息</span>
+                    <span className="ml-2 text-white/35">（id · openclawJobId · presetKey · lastRunId 等）</span>
+                  </summary>
+                  <div className="border-t border-white/10 p-3">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="id" value={selected.id} />
+                      <Field label="openclawJobId" value={selected.openclawJobId || '(unknown)'} />
+                      <Field label="presetKey" value={selected.presetKey || '—'} />
+                      <Field label="enabled（原始）" value={String(selected.enabled)} />
+                      <Field
+                        label="schedule（原始）"
+                        value={`${selected.scheduleType}:${selected.scheduleValue}`}
+                      />
+                      <Field label="timezone" value={selected.timezone} />
+                      <Field
+                        label="lastRunId（runs 最新优先）"
+                        value={latestRunFromList ? latestRunFromList.lastRunId : selected.lastRunId || '-'}
+                      />
+                      <Field
+                        label="lastRunAt（runs 最新优先，原始）"
+                        value={latestRunFromList ? latestRunFromList.lastRunAt : selected.lastRunAt || '-'}
+                      />
+                      <Field
+                        label="lastRunStatus（runs 最新优先）"
+                        value={
+                          latestRunFromList ? latestRunFromList.lastRunStatus : selected.lastRunStatus || '-'
+                        }
+                      />
+                    </div>
+                  </div>
+                </details>
               </div>
 
               <div className="rounded-xl border border-cyan-500/35 bg-gradient-to-br from-cyan-500/10 to-black/30 p-4">
