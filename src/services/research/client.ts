@@ -207,7 +207,10 @@ export async function listRuns(
   return requestJson(`/api/research/jobs/${encodeURIComponent(id)}/runs?limit=${encodeURIComponent(String(limit))}`)
 }
 
-/** GET /api/research/jobs/:jobId/runs/:runId/content — 透传 Admin 正文载荷 */
+/**
+ * GET /api/research/jobs/:jobId/runs/:runId/content — 透传 Admin 正文载荷。
+ * 展示层请用 `pickResearchRunBodyMarkdown` 归一正文（兼容 markdown/body 等与 content 并存）。
+ */
 export type ResearchRunContentPayload = {
   ok?: boolean
   jobId?: string
@@ -215,6 +218,9 @@ export type ResearchRunContentPayload = {
   sessionKey?: string
   summary?: string
   content?: string
+  markdown?: string
+  body?: string
+  previewContent?: string
   contentSource?: string
   contentLength?: number
   ts?: number

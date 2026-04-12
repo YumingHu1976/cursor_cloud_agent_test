@@ -35,6 +35,7 @@ import {
 } from '../lib/researchCandidateDedupe'
 import { openMiningPresetDetailInNewTab } from '../lib/miningPresetDeepLink'
 import { getResearchJobScheduleDisplay } from '../lib/researchJobScheduleDisplay'
+import { pickResearchRunBodyMarkdown } from '../lib/researchRunContentBody'
 import { deriveResearchJobsWorkflowSuggestion } from '../lib/researchWorkflowSuggestions'
 import { ResearchRunContentPanel, type RunBodyView } from '../components/ResearchRunContentPanel'
 import { researchRunDetailPath } from './ResearchRunDetailPage'
@@ -840,7 +841,7 @@ export function ResearchJobsPage(props: {
   const activeRunFullContent = useMemo(() => {
     if (!selectedId || !activeRun?.runId) return ''
     const ck = runContentCacheKey(selectedId, activeRun.runId)
-    return String(runContentByKey[ck]?.content ?? '').trim()
+    return pickResearchRunBodyMarkdown(runContentByKey[ck]).trim()
   }, [selectedId, activeRun?.runId, runContentByKey])
 
   /** 写入候选统一正文：优先完整 content，否则回退 summary */
@@ -3737,7 +3738,7 @@ export function ResearchJobsPage(props: {
                           <div className="mt-3 min-h-0">
                             <ResearchRunContentPanel
                               view={runBodyView}
-                              markdown={String(loadedRunContent.content ?? '')}
+                              markdown={pickResearchRunBodyMarkdown(loadedRunContent)}
                             />
                           </div>
                         )}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ResearchRunContentPanel, type RunBodyView } from '../components/ResearchRunContentPanel'
+import { pickResearchRunBodyMarkdown } from '../lib/researchRunContentBody'
 import {
   getResearchRunContent,
   type ResearchRunContentPayload,
@@ -62,7 +63,7 @@ export function ResearchRunDetailPage(props: {
     }
   }, [props.jobId, props.runId])
 
-  const markdown = String(payload?.content ?? '')
+  const markdown = pickResearchRunBodyMarkdown(payload)
 
   return (
     <div className="space-y-4">
