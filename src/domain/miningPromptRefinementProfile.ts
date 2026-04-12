@@ -24,9 +24,12 @@ export type MiningPromptRefinementOutputSchema = {
   promptDeltaSummary?: 'object'
 }
 
+import type { AssetRef, AssetType } from './assetIdentity'
+
 /** 挖矿 Prompt 反推工艺资产（非 MiningPreset，不自动发布） */
 export type MiningPromptRefinementProfile = {
   id: string
+  assetType?: AssetType
   key: string
   name: string
   description?: string
@@ -66,6 +69,10 @@ export type MiningPromptRefinementResult = {
   refinementProfileVersion: number
   /** 本次作为进化基线的 MiningPreset */
   sourceMiningPresetKey?: string
+  /** 基线 MiningPreset 展示名（与 sourceMiningPresetKey 配对） */
+  sourceMiningPresetName?: string
+  /** 统一来源引用（与既有 source*Key 字段并存） */
+  sourceRefs?: AssetRef[]
   sourceSmeltPromptProfileKey?: string
   sourceSmeltPromptProfileVersion?: number
   sourceContentDimensionSchemaKey?: string

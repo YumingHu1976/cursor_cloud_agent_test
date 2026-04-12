@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AssetIdentityMeta } from '../components/AssetIdentityMeta'
 import { LibraryContextSummary } from '../components/LibraryContextSummary'
 import {
   MINING_REFINEMENT_DEFAULT_OUTPUT_SCHEMA,
@@ -340,10 +341,14 @@ export function MiningPromptRefinementProfilesPage(props: {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="truncate text-sm font-semibold">{p.name || p.key}</div>
-                      <div className="mt-0.5 truncate font-mono text-[11px] text-white/50">{p.key}</div>
-                      <div className="mt-1 text-[11px] text-white/45">
-                        {p.targetDomain} · v{p.version} · {p.status}
-                      </div>
+                      <AssetIdentityMeta
+                        assetType="mining_prompt_refinement_profile"
+                        objectKey={p.key}
+                        version={p.version}
+                        status={p.status}
+                        density="compact"
+                      />
+                      <div className="mt-1 text-[11px] text-white/45">{p.targetDomain}</div>
                     </div>
                     <div className="shrink-0 text-right text-[10px] text-white/45">
                       <div>{p.origin === 'builtin' ? '内置' : '自建'}</div>

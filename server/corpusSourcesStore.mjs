@@ -5,6 +5,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { enrichCorpusSource } from './normalizeResearchAssetIdentity.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DATA_PATH = path.join(__dirname, 'data', 'corpusSources.json')
@@ -167,13 +168,16 @@ function normalizeUserRecord(raw, times) {
 
 export async function listCorpusSources() {
   const { user } = await readPersisted()
-  return user.map((u) => {
-    try {
-      return normalizeUserRecord(u, u?.createdAt)
-    } catch {
-      return null
-    }
-  }).filter(Boolean)
+  return user
+    .map((u) => {
+      try {
+        return normalizeUserRecord(u, u?.createdAt)
+      } catch {
+        return null
+      }
+    })
+    .filter(Boolean)
+    .map(enrichCorpusSource)
 }
 
 export async function getCorpusSource(key) {
@@ -182,7 +186,7 @@ export async function getCorpusSource(key) {
   const row = user.find((x) => String(x?.key).trim() === k)
   if (!row) return null
   try {
-    return normalizeUserRecord(row, row?.createdAt)
+    return enrichCorpusSource(normalizeUserRecord(row, row?.createdAt))
   } catch {
     return null
   }
@@ -216,7 +220,7 @@ export async function createCorpusSource(body) {
   const doc = await readPersisted()
   doc.user.push(row)
   await writePersisted(doc)
-  return { ok: true, corpusSource: row }
+  return { ok: true, corpusSource: enrichCorpusSource(row) }
 }
 
 export async function updateCorpusSource(key, body) {
@@ -251,7 +255,7 @@ export async function updateCorpusSource(key, body) {
   const row = normalizeUserRecord(next, prev?.createdAt)
   doc.user[idx] = row
   await writePersisted(doc)
-  return { ok: true, corpusSource: row }
+  return { ok: true, corpusSource: enrichCorpusSource(row) }
 }
 
 export async function deleteCorpusSource(key) {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AssetIdentityMeta } from '../components/AssetIdentityMeta'
 import { LibraryContextSummary } from '../components/LibraryContextSummary'
 import type { BenchmarkSample, EvaluationBenchmarkSet } from '../domain/evaluationBenchmarkSet'
 import {
@@ -301,14 +302,19 @@ export function EvaluationBenchmarkSetsPage(props: { onBackToForge: () => void; 
                   ].join(' ')}
                 >
                   <div className="truncate font-medium">{it.name}</div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-1">
-                    <span className="rounded px-1 py-0.5 text-[10px] text-white/50">{it.status}</span>
+                  <AssetIdentityMeta
+                    assetType="evaluation_benchmark_set"
+                    objectKey={it.key}
+                    version={it.version}
+                    status={it.status}
+                    density="compact"
+                  />
+                  <div className="mt-0.5">
                     {it.origin === 'builtin' ? (
                       <span className="rounded bg-white/10 px-1 py-0.5 text-[10px] text-amber-100/90">内置</span>
                     ) : (
                       <span className="rounded bg-white/10 px-1 py-0.5 text-[10px] text-white/60">自建</span>
                     )}
-                    <span className="font-mono text-[10px] text-white/40">{it.key}</span>
                   </div>
                 </button>
               </li>

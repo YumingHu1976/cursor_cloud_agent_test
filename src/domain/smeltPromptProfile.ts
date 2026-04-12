@@ -28,9 +28,12 @@ export type SmeltPromptProfileSnapshot = {
   forbiddenInstructions?: string[]
 }
 
+import type { AssetType } from './assetIdentity'
+
 /** 熔炼 Prompt 配方（非挖矿 MiningPreset） */
 export type SmeltPromptProfile = {
   id: string
+  assetType?: AssetType
   key: string
   name: string
   description?: string

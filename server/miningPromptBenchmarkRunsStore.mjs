@@ -4,6 +4,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { enrichMiningPromptBenchmarkRun } from './normalizeResearchAssetIdentity.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DATA_PATH = path.join(__dirname, 'data', 'miningPromptBenchmarkRuns.json')
@@ -58,7 +59,8 @@ export async function appendMiningPromptBenchmarkRun(run) {
 export async function getMiningPromptBenchmarkRun(id) {
   const rid = String(id || '').trim()
   const doc = await readPersisted()
-  return doc.runs.find((r) => String(r?.id) === rid) || null
+  const row = doc.runs.find((r) => String(r?.id) === rid)
+  return row ? enrichMiningPromptBenchmarkRun(row) : null
 }
 
 export async function listMiningPromptBenchmarkRuns({ candidateKey } = {}) {
@@ -66,5 +68,5 @@ export async function listMiningPromptBenchmarkRuns({ candidateKey } = {}) {
   const ck = String(candidateKey || '').trim()
   let rows = [...doc.runs]
   if (ck) rows = rows.filter((r) => String(r?.candidateKey || '').trim() === ck)
-  return rows.reverse()
+  return rows.reverse().map(enrichMiningPromptBenchmarkRun)
 }

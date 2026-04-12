@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AssetIdentityMeta } from '../components/AssetIdentityMeta'
 import { LibraryContextSummary } from '../components/LibraryContextSummary'
 import { deriveMiningPromptCandidatePageSuggestion } from '../lib/researchWorkflowSuggestions'
 import type { MiningPromptCandidate } from '../domain/miningPromptCandidate'
@@ -375,9 +376,14 @@ export function MiningPromptCandidatesPage(props: {
                   ].join(' ')}
                 >
                   <div className="truncate font-medium">{it.name}</div>
-                  <div className="mt-0.5 flex items-center gap-1">
+                  <AssetIdentityMeta
+                    assetType="mining_prompt_candidate"
+                    objectKey={it.key}
+                    version={it.version}
+                    density="compact"
+                  />
+                  <div className="mt-0.5">
                     <span className={`rounded px-1 py-0.5 text-[10px] ${statusBadgeClass(it.status)}`}>{it.status}</span>
-                    <span className="font-mono text-[10px] text-white/45">{it.key}</span>
                   </div>
                 </button>
               </li>

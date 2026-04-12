@@ -9,6 +9,7 @@ import {
   getBuiltinEvaluationBenchmarkSets,
   isBuiltinEvaluationBenchmarkSetKey,
 } from './builtinEvaluationBenchmarkSets.mjs'
+import { enrichEvaluationBenchmarkSet } from './normalizeResearchAssetIdentity.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DATA_PATH = path.join(__dirname, 'data', 'evaluationBenchmarkSets.json')
@@ -205,7 +206,7 @@ export async function listMergedEvaluationBenchmarkSets() {
     seen.add(row.key)
     extra.push(row)
   }
-  return [...builtins, ...extra]
+  return [...builtins, ...extra].map(enrichEvaluationBenchmarkSet)
 }
 
 export async function getMergedEvaluationBenchmarkSet(key) {

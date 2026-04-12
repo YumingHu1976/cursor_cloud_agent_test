@@ -5,6 +5,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { enrichMiningPromptCandidate } from './normalizeResearchAssetIdentity.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DATA_PATH = path.join(__dirname, 'data', 'miningPromptCandidates.json')
@@ -185,13 +186,14 @@ function rowFromFields(prev, f, t) {
 
 export async function listMiningPromptCandidates() {
   const { user } = await readPersisted()
-  return user.map((u) => ({ ...u }))
+  return user.map((u) => enrichMiningPromptCandidate({ ...u }))
 }
 
 export async function getMiningPromptCandidate(key) {
   const k = String(key || '').trim()
   const { user } = await readPersisted()
-  return user.find((x) => String(x?.key).trim() === k) || null
+  const row = user.find((x) => String(x?.key).trim() === k)
+  return row ? enrichMiningPromptCandidate(row) : null
 }
 
 export async function createMiningPromptCandidate(body) {
@@ -227,7 +229,7 @@ export async function createMiningPromptCandidate(body) {
   const doc = await readPersisted()
   doc.user.push(row)
   await writePersisted(doc)
-  return { ok: true, candidate: row }
+  return { ok: true, candidate: enrichMiningPromptCandidate(row) }
 }
 
 export async function updateMiningPromptCandidate(key, body) {
@@ -261,7 +263,7 @@ export async function updateMiningPromptCandidate(key, body) {
   const row = rowFromFields(prev, f, t)
   doc.user[idx] = row
   await writePersisted(doc)
-  return { ok: true, candidate: row }
+  return { ok: true, candidate: enrichMiningPromptCandidate(row) }
 }
 
 export async function deleteMiningPromptCandidate(key) {
@@ -316,7 +318,7 @@ export async function markMiningPromptCandidateAsCandidate(key) {
     return { ok: false, status: 400, code: 'invalid_status_transition', message: '已归档的候选无法标记为 candidate。' }
   }
   if (prev.status === 'candidate' || prev.status === 'published') {
-    return { ok: true, candidate: { ...prev } }
+    return { ok: true, candidate: enrichMiningPromptCandidate({ ...prev }) }
   }
   if (prev.status !== 'draft') {
     return { ok: false, status: 400, code: 'invalid_status_transition', message: '仅 draft 可标记为 candidate。' }
@@ -325,7 +327,7 @@ export async function markMiningPromptCandidateAsCandidate(key) {
   const next = { ...prev, status: 'candidate', updatedAt: t }
   doc.user[idx] = next
   await writePersisted(doc)
-  return { ok: true, candidate: next }
+  return { ok: true, candidate: enrichMiningPromptCandidate(next) }
 }
 
 export async function publishMiningPromptCandidate(key) {
@@ -335,7 +337,7 @@ export async function publishMiningPromptCandidate(key) {
   if (idx === -1) return { ok: false, status: 404, code: 'not_found', message: '未找到该候选。' }
   const prev = doc.user[idx]
   if (prev.status === 'published') {
-    return { ok: true, candidate: { ...prev } }
+    return { ok: true, candidate: enrichMiningPromptCandidate({ ...prev }) }
   }
   if (prev.status !== 'candidate') {
     return {
@@ -349,7 +351,7 @@ export async function publishMiningPromptCandidate(key) {
   const next = { ...prev, status: 'published', updatedAt: t }
   doc.user[idx] = next
   await writePersisted(doc)
-  return { ok: true, candidate: next }
+  return { ok: true, candidate: enrichMiningPromptCandidate(next) }
 }
 
 export async function archiveMiningPromptCandidate(key) {
@@ -359,13 +361,13 @@ export async function archiveMiningPromptCandidate(key) {
   if (idx === -1) return { ok: false, status: 404, code: 'not_found', message: '未找到该候选。' }
   const prev = doc.user[idx]
   if (prev.status === 'archived') {
-    return { ok: true, candidate: { ...prev } }
+    return { ok: true, candidate: enrichMiningPromptCandidate({ ...prev }) }
   }
   const t = nowIso()
   const next = { ...prev, status: 'archived', updatedAt: t }
   doc.user[idx] = next
   await writePersisted(doc)
-  return { ok: true, candidate: next }
+  return { ok: true, candidate: enrichMiningPromptCandidate(next) }
 }
 
 /**
@@ -387,5 +389,5 @@ export async function patchMiningPromptCandidateBenchmarkFields(key, patch) {
   }
   doc.user[idx] = next
   await writePersisted(doc)
-  return { ok: true, candidate: next }
+  return { ok: true, candidate: enrichMiningPromptCandidate(next) }
 }

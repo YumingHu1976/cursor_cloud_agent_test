@@ -1,9 +1,13 @@
 /** 语料来源类型（本轮仅本地目录） */
 export type CorpusSourceKind = 'local_folder'
 
+import type { AssetType } from './assetIdentity'
+
 /** 原矿供给来源资产：定义从哪一目录取材，不等于 prompt、不等于熔炼结果 */
 export type CorpusSource = {
   id: string
+  /** 资产主类型（旧数据缺省；接口层会补默认 corpus_source） */
+  assetType?: AssetType
   key: string
   name: string
   description?: string

@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { getBuiltinMiningPresetsMap, isBuiltinMiningPresetKey } from './researchPresets.mjs'
 import { getMiningPromptCandidate } from './miningPromptCandidatesStore.mjs'
 import { getCorpusSource } from './corpusSourcesStore.mjs'
+import { enrichMiningPreset } from './normalizeResearchAssetIdentity.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DATA_PATH = path.join(__dirname, 'data', 'miningPresets.json')
@@ -167,7 +168,7 @@ export async function listMergedMiningPresets() {
     seen.add(row.key)
     extra.push(row)
   }
-  return [...mergedBuiltin, ...extra]
+  return [...mergedBuiltin, ...extra].map(enrichMiningPreset)
 }
 
 export async function getMergedMiningPreset(key) {

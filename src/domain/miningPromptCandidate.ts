@@ -1,3 +1,5 @@
+import type { AssetRef, AssetType } from './assetIdentity'
+
 export type MiningPromptCandidateStatus = 'draft' | 'candidate' | 'published' | 'archived'
 
 export type MiningPromptCandidateBenchmarkSummary = {
@@ -11,6 +13,9 @@ export type MiningPromptCandidateBenchmarkSummary = {
 /** 由反推结果保存的候选挖矿 Prompt 资产（不自动替换 MiningPreset） */
 export type MiningPromptCandidate = {
   id: string
+  assetType?: AssetType
+  /** 由 source* 字段推导的统一来源引用（可选；旧数据无） */
+  sourceRefs?: AssetRef[]
   key: string
   name: string
   description?: string

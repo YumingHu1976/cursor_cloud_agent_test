@@ -205,8 +205,11 @@ export async function executeMiningPromptBenchmark(input) {
     averageScore,
   })
 
+  const runId = `mbr_${randomUUID().replace(/-/g, '')}`
   const run = {
-    id: `mbr_${randomUUID().replace(/-/g, '')}`,
+    id: runId,
+    runType: 'benchmark_run',
+    runId,
     candidateKey: String(candidate.key || '').trim(),
     benchmarkSetKey: String(benchmarkSet.key || '').trim(),
     summaryMarkdown,

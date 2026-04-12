@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LibraryContextSummary } from '../components/LibraryContextSummary'
+import { AssetIdentityMeta } from '../components/AssetIdentityMeta'
 import type { CorpusSource } from '../domain/corpusSource'
 import {
   createCorpusSource,
@@ -316,7 +317,13 @@ export function CorpusSourcesPage(props: { onBackToForge: () => void; onOpenRese
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="truncate text-sm font-semibold">{p.name || p.key}</div>
-                      <div className="mt-0.5 truncate font-mono text-[11px] text-white/50">{p.key}</div>
+                      <AssetIdentityMeta
+                        assetType="corpus_source"
+                        objectKey={p.key}
+                        version={p.version}
+                        status={p.status}
+                        density="compact"
+                      />
                       <div className="mt-1 line-clamp-2 font-mono text-[10px] text-white/40">{p.rootPath}</div>
                     </div>
                     <div className="shrink-0 text-right text-[10px] text-white/45">

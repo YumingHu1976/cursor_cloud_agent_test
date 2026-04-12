@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LibraryContextSummary } from '../components/LibraryContextSummary'
+import { AssetIdentityMeta } from '../components/AssetIdentityMeta'
 import {
   createMiningPreset,
   deleteMiningPreset,
@@ -332,7 +333,12 @@ export function MiningPresetsPage(props: {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="truncate text-sm font-semibold">{p.name || p.key}</div>
-                      <div className="mt-0.5 truncate font-mono text-[11px] text-white/50">{p.key}</div>
+                      <AssetIdentityMeta
+                        assetType="mining_preset"
+                        objectKey={p.key}
+                        status={`${p.origin === 'builtin' ? '内置' : '自建'} · ${p.enabled === false ? '停用' : '启用'}`}
+                        density="compact"
+                      />
                       <div className="mt-1 line-clamp-2 text-[11px] text-white/45">{p.description || '—'}</div>
                       {p.defaultCorpusSourceKey ? (
                         <div className="mt-1 truncate font-mono text-[10px] text-teal-200/75" title={p.defaultCorpusSourceKey}>

@@ -41,10 +41,13 @@ export type ContentDimensionItem = {
   sortOrder: number
 }
 
+import type { AssetType } from './assetIdentity'
+
 export type ContentDimensionSchemaStatus = 'draft' | 'published'
 
 export type ContentDimensionSchema = {
   id: string
+  assetType?: AssetType
   key: string
   name: string
   description?: string

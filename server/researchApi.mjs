@@ -94,6 +94,7 @@ import {
   appendSmeltExecutionHistory,
   listSmeltExecutionsByJob,
 } from './smeltExecutionsHistoryStore.mjs'
+import { buildRefinementResponseSourceRefs } from './normalizeResearchAssetIdentity.mjs'
 
 function ok(res, data) {
   return res.json({ ok: true, data })
@@ -627,12 +628,20 @@ export function registerResearchRoutes(app) {
           ? se.contentDimensionSchemaVersion
           : undefined
 
+      const sourceRefs = buildRefinementResponseSourceRefs(
+        profile,
+        baselinePreset,
+        smeltExecution,
+        currentMiningPresetKey,
+      )
       return ok(res, {
         ...exec.data,
         refinementProfileKey: profile.key,
         refinementProfileName: profile.name,
         refinementProfileVersion: profile.version,
         sourceMiningPresetKey: currentMiningPresetKey,
+        sourceMiningPresetName: String(baselinePreset.name || '').trim() || undefined,
+        ...(sourceRefs.length ? { sourceRefs } : {}),
         ...(srcSmeltKey ? { sourceSmeltPromptProfileKey: srcSmeltKey } : {}),
         ...(srcSmeltVer !== undefined ? { sourceSmeltPromptProfileVersion: srcSmeltVer } : {}),
         ...(srcCdsKey ? { sourceContentDimensionSchemaKey: srcCdsKey } : {}),
@@ -1304,6 +1313,7 @@ export function registerResearchRoutes(app) {
       }
 
       const smeltPayload = {
+        runType: 'smelt_execution',
         jobId: p.jobId,
         selectedCount: p.resolvedFiles.length,
         resolvedFiles: p.resolvedFiles,
@@ -1330,7 +1340,9 @@ export function registerResearchRoutes(app) {
       }
       try {
         await appendSmeltExecutionHistory(jobId, smeltPayload)
-      } catch {
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e)
+        console.error('[researchApi] appendSmeltExecutionHistory failed', { jobId, message: msg })
         /* 历史写入失败不阻断熔炼主流程 */
       }
       return ok(res, smeltPayload)

@@ -1346,6 +1346,9 @@ export function ResearchJobsPage(props: {
           <strong className="text-white/85"> 轻量 snapshot</strong>，以及
           <strong className="text-white/85"> 内容维度 schema：name / key / version</strong> 与
           <strong className="text-white/85"> 维度轻量快照</strong>（与结果区展示一致），便于复盘「这次是按什么工艺、哪套坐标系熔出来的」。
+          <span className="mt-1 block text-amber-100/80">
+            「挖矿 Prompt 反推执行台」里可选的熔炼历史，只在<strong className="text-amber-50">生成熔炼草案</strong>成功后写入；仅「开始熔矿」不会写入该历史。
+          </span>
         </div>
         <ol className="mt-3 grid list-none gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <li className="rounded-lg border border-white/10 bg-black/30 p-3">

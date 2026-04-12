@@ -6,6 +6,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { getBuiltinSmeltPromptProfiles, isBuiltinSmeltPromptProfileKey } from './builtinSmeltPromptProfiles.mjs'
+import { enrichSmeltPromptProfile } from './normalizeResearchAssetIdentity.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DATA_PATH = path.join(__dirname, 'data', 'smeltPromptProfiles.json')
@@ -202,7 +203,7 @@ export async function listMergedSmeltPromptProfiles() {
     seen.add(row.key)
     extra.push(row)
   }
-  return [...builtins, ...extra]
+  return [...builtins, ...extra].map(enrichSmeltPromptProfile)
 }
 
 export async function getMergedSmeltPromptProfile(key) {

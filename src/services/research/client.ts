@@ -20,6 +20,7 @@ import type {
   SmeltPromptProfile,
   SmeltPromptProfileSnapshot,
 } from '../../domain/smeltPromptProfile'
+import type { AssetRef, AssetType, RunType } from '../../domain/assetIdentity'
 import type { CorpusQueryItem, CorpusSource } from '../../domain/corpusSource'
 
 export type { CorpusQueryItem, CorpusSource } from '../../domain/corpusSource'
@@ -77,6 +78,9 @@ export type ResearchPresetMeta = {
 
 /** 挖矿模板（MiningPreset），与 PromptTemplate 无关 */
 export type MiningPreset = {
+  assetType?: AssetType
+  /** 统一来源引用（如由候选回流时含 mining_prompt_candidate） */
+  sourceRefs?: AssetRef[]
   key: string
   name: string
   description: string
@@ -324,6 +328,7 @@ export async function postSmeltDrafts(
 
 /** POST /api/research/jobs/:jobId/smelt-executions — 最小熔炼草案（Phase 6/7） */
 export type SmeltExecutionResult = {
+  runType?: RunType
   jobId: string
   selectedCount: number
   resolvedFiles: SmeltResolvedFile[]
@@ -366,6 +371,8 @@ export async function postSmeltExecutions(
 /** GET /api/research/jobs/:jobId/smelt-executions — 熔炼成功历史（供反推执行台） */
 export type SmeltExecutionHistoryEntry = {
   id: string
+  runType?: RunType
+  runId?: string
   jobId: string
   createdAt: string
   execution: SmeltExecutionResult

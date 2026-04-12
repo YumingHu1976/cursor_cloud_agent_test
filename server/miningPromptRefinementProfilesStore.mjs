@@ -9,6 +9,7 @@ import {
   getBuiltinMiningPromptRefinementProfiles,
   isBuiltinMiningPromptRefinementProfileKey,
 } from './builtinMiningPromptRefinementProfiles.mjs'
+import { enrichMiningPromptRefinementProfile } from './normalizeResearchAssetIdentity.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DATA_PATH = path.join(__dirname, 'data', 'miningPromptRefinementProfiles.json')
@@ -191,7 +192,7 @@ export async function listMergedMiningPromptRefinementProfiles() {
     seen.add(row.key)
     extra.push(row)
   }
-  return [...builtins, ...extra]
+  return [...builtins, ...extra].map(enrichMiningPromptRefinementProfile)
 }
 
 export async function getMergedMiningPromptRefinementProfile(key) {

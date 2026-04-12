@@ -1,3 +1,5 @@
+import type { AssetType } from './assetIdentity'
+
 export type EvaluationBenchmarkSetStatus = 'draft' | 'published'
 
 export type BenchmarkSample = {
@@ -10,6 +12,7 @@ export type BenchmarkSample = {
 
 export type EvaluationBenchmarkSet = {
   id: string
+  assetType?: AssetType
   key: string
   name: string
   description?: string

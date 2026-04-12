@@ -9,6 +9,7 @@ import {
   getBuiltinContentDimensionSchemas,
   isBuiltinContentDimensionSchemaKey,
 } from './builtinContentDimensionSchemas.mjs'
+import { enrichContentDimensionSchema } from './normalizeResearchAssetIdentity.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DATA_PATH = path.join(__dirname, 'data', 'contentDimensionSchemas.json')
@@ -229,7 +230,7 @@ export async function listMergedContentDimensionSchemas() {
     seen.add(row.key)
     extra.push(row)
   }
-  return [...builtins, ...extra]
+  return [...builtins, ...extra].map(enrichContentDimensionSchema)
 }
 
 export async function getMergedContentDimensionSchema(key) {

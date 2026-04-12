@@ -53,6 +53,7 @@ export function MiningPromptRefinementConsolePage(props: {
   const [jobId, setJobId] = useState('')
   const [smeltEntries, setSmeltEntries] = useState<SmeltExecutionHistoryEntry[]>([])
   const [smeltLoading, setSmeltLoading] = useState(false)
+  const [smeltListErr, setSmeltListErr] = useState('')
   const [smeltEntryId, setSmeltEntryId] = useState('')
   const [presetKey, setPresetKey] = useState('')
   const [refinementProfileKey, setRefinementProfileKey] = useState('')
@@ -153,17 +154,21 @@ export function MiningPromptRefinementConsolePage(props: {
     if (!jid) {
       setSmeltEntries([])
       setSmeltEntryId('')
+      setSmeltListErr('')
       return
     }
     setSmeltLoading(true)
+    setSmeltListErr('')
     const r = await listSmeltExecutionsForJob(jid)
     setSmeltLoading(false)
     if (!r.ok) {
       setSmeltEntries([])
       setSmeltEntryId('')
+      setSmeltListErr(`${r.error.code}: ${r.error.message}`)
       return
     }
     const items = r.data.items || []
+    setSmeltListErr('')
     setSmeltEntries(items)
     setSmeltEntryId((cur) => {
       if (cur && items.some((x) => x.id === cur)) return cur
@@ -279,7 +284,8 @@ export function MiningPromptRefinementConsolePage(props: {
       <div className="rounded-lg border border-cyan-500/25 bg-cyan-950/[0.12] px-3 py-2 text-[11px] leading-relaxed text-cyan-50/90">
         <span className="font-semibold text-cyan-100/95">关系式：</span>
         旧工艺（MiningPreset.prompt）+ 熔炼结果（smeltExecution）+ 反推工艺（MiningPromptRefinementProfile）→ 候选新挖矿
-        Prompt。熔炼记录自本版本起在每次「生成熔炼草案」成功后写入服务端历史文件。
+        Prompt。下方列表<strong className="text-cyan-100/90">仅</strong>收录「定时研究」里<strong className="text-cyan-100/90">生成熔炼草案</strong>（POST
+        smelt-executions）成功后的记录；仅「开始熔矿」、仅看 OpenClaw runs 正文，都不会进入此列表。
       </div>
 
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -361,9 +367,15 @@ export function MiningPromptRefinementConsolePage(props: {
                 </option>
               ))}
             </select>
-            {jobId && !smeltLoading && smeltEntries.length === 0 ? (
+            {smeltListErr ? (
+              <p className="text-[10px] text-rose-200/90">
+                拉取熔炼历史失败：{smeltListErr}。若熔炼已成功但此处仍空，请查服务端日志关键字 appendSmeltExecutionHistory。
+              </p>
+            ) : null}
+            {jobId && !smeltLoading && !smeltListErr && smeltEntries.length === 0 ? (
               <p className="text-[10px] text-amber-200/85">
-                暂无记录。请先到「定时研究」对该任务执行「生成熔炼草案」；成功后会写入本机历史列表。
+                暂无记录。请先到「定时研究」对该任务点击「生成熔炼草案」并等到成功（不是只点「开始熔矿」）；成功后写入
+                server/data/smeltExecutionsHistory.json。
               </p>
             ) : null}
             {smeltExecution ? (

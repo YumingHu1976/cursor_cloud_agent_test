@@ -6,6 +6,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { enrichSmeltExecutionHistoryEntry } from './normalizeResearchAssetIdentity.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DATA_PATH = path.join(__dirname, 'data', 'smeltExecutionsHistory.json')
@@ -70,11 +71,14 @@ export async function appendSmeltExecutionHistory(jobId, execution) {
     return { ok: false, message: 'invalid' }
   }
   const doc = await readDoc()
+  const id = randomUUID()
   const entry = {
-    id: randomUUID(),
+    id,
     jobId: jid,
     createdAt: nowIso(),
-    execution: { ...execution, jobId: execution.jobId || jid },
+    runType: 'smelt_execution',
+    runId: id,
+    execution: { ...execution, jobId: execution.jobId || jid, runType: 'smelt_execution' },
   }
   doc.entries.unshift(entry)
   if (doc.entries.length > MAX_TOTAL_ENTRIES) {
@@ -96,12 +100,16 @@ export async function listSmeltExecutionsByJob(jobId) {
   for (const e of doc.entries) {
     if (String(e?.jobId || '').trim() !== jid) continue
     if (!e?.id || !e?.createdAt || !e?.execution || typeof e.execution !== 'object') continue
-    out.push({
-      id: String(e.id),
-      jobId: String(e.jobId),
-      createdAt: String(e.createdAt),
-      execution: e.execution,
-    })
+    out.push(
+      enrichSmeltExecutionHistoryEntry({
+        id: String(e.id),
+        jobId: String(e.jobId),
+        createdAt: String(e.createdAt),
+        ...(e.runType ? { runType: e.runType } : {}),
+        ...(e.runId ? { runId: e.runId } : {}),
+        execution: e.execution,
+      }),
+    )
     if (out.length >= MAX_LIST_PER_JOB) break
   }
   return out
