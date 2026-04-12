@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LibraryContextSummary } from '../components/LibraryContextSummary'
 import { AssetIdentityMeta } from '../components/AssetIdentityMeta'
-import { MINING_PRESET_OPEN_KEY } from '../lib/miningPresetDeepLink'
+import {
+  MINING_PRESET_OPEN_KEY,
+  readMiningPresetKeyFromUrlSearch,
+  stripMiningPresetQueryFromUrl,
+} from '../lib/miningPresetDeepLink'
 import {
   createMiningPreset,
   deleteMiningPreset,
@@ -57,6 +61,7 @@ export function MiningPresetsPage(props: {
   const [dirty, setDirty] = useState(false)
   const guardCreateRef = useRef(false)
   const [corpusPublished, setCorpusPublished] = useState<CorpusSource[]>([])
+  const [deepLinkBanner, setDeepLinkBanner] = useState('')
 
   const selected = useMemo(() => items.find((x) => x.key === selectedKey) || null, [items, selectedKey])
 
@@ -72,6 +77,7 @@ export function MiningPresetsPage(props: {
     }
     const list = r.data.items || []
     setItems(list)
+    setDeepLinkBanner('')
     if (guardCreateRef.current) return
     if (list.length === 0) {
       setSelectedKey('')
@@ -82,33 +88,67 @@ export function MiningPresetsPage(props: {
       } catch {
         /* ignore */
       }
+      stripMiningPresetQueryFromUrl()
       return
     }
-    let deepKey = ''
-    try {
-      deepKey = sessionStorage.getItem(MINING_PRESET_OPEN_KEY)?.trim() || ''
-    } catch {
-      deepKey = ''
-    }
-    if (deepKey && list.some((x) => x.key === deepKey)) {
-      guardCreateRef.current = false
-      setMode('browse')
-      setSelectedKey(deepKey)
-      const row = list.find((x) => x.key === deepKey)
-      if (row) setForm(presetToForm(row))
-      try {
-        sessionStorage.removeItem(MINING_PRESET_OPEN_KEY)
-      } catch {
-        /* ignore */
+
+    let picked = false
+    const urlKey = readMiningPresetKeyFromUrlSearch()
+    if (urlKey) {
+      if (list.some((x) => x.key === urlKey)) {
+        guardCreateRef.current = false
+        setMode('browse')
+        setSelectedKey(urlKey)
+        const row = list.find((x) => x.key === urlKey)
+        if (row) setForm(presetToForm(row))
+        stripMiningPresetQueryFromUrl()
+        setDeepLinkBanner(
+          `已通过链接打开模板「${row?.name || urlKey}」：右侧编辑区已加载完整 prompt，可直接查看或修改。`,
+        )
+        try {
+          sessionStorage.removeItem(MINING_PRESET_OPEN_KEY)
+        } catch {
+          /* ignore */
+        }
+        picked = true
+      } else {
+        setNote(`链接中的模板不存在或已删除：${urlKey}`)
+        stripMiningPresetQueryFromUrl()
       }
-    } else {
-      if (deepKey) {
+    }
+
+    if (!picked) {
+      let deepKey = ''
+      try {
+        deepKey = sessionStorage.getItem(MINING_PRESET_OPEN_KEY)?.trim() || ''
+      } catch {
+        deepKey = ''
+      }
+      if (deepKey && list.some((x) => x.key === deepKey)) {
+        guardCreateRef.current = false
+        setMode('browse')
+        setSelectedKey(deepKey)
+        const row = list.find((x) => x.key === deepKey)
+        if (row) setForm(presetToForm(row))
+        setDeepLinkBanner(
+          `已打开模板「${row?.name || deepKey}」：右侧编辑区已加载完整 prompt，可直接查看或修改。`,
+        )
+        try {
+          sessionStorage.removeItem(MINING_PRESET_OPEN_KEY)
+        } catch {
+          /* ignore */
+        }
+        picked = true
+      } else if (deepKey) {
         try {
           sessionStorage.removeItem(MINING_PRESET_OPEN_KEY)
         } catch {
           /* ignore */
         }
       }
+    }
+
+    if (!picked) {
       setSelectedKey((cur) => {
         const exists = cur && list.some((x) => x.key === cur)
         return exists ? cur : list[0].key
@@ -280,11 +320,21 @@ export function MiningPresetsPage(props: {
         hint="与 PromptTemplate 无关；定时研究页只选 presetKey，不编辑 prompt。"
       />
 
+      {deepLinkBanner ? (
+        <div className="rounded-lg border border-teal-400/35 bg-teal-500/[0.14] px-3 py-2 text-sm leading-relaxed text-teal-50/95">
+          {deepLinkBanner}
+        </div>
+      ) : null}
+
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="text-lg font-semibold">挖矿模板库</div>
+          <div className="text-lg font-semibold">
+            {deepLinkBanner && selected ? `模板：${selected.name || selected.key}` : '挖矿模板库'}
+          </div>
           <div className="mt-1 text-sm text-white/60">
-            编辑 name / description / prompt / 默认调度；保存后写入 JSON 并与内置合并生效。
+            {deepLinkBanner
+              ? '以下为该 MiningPreset 的完整编辑区（name / description / prompt / 调度等）。保存后写入 JSON 并与内置合并生效。'
+              : '编辑 name / description / prompt / 默认调度；保存后写入 JSON 并与内置合并生效。'}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">

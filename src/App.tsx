@@ -32,7 +32,7 @@ import {
   researchRunDetailPath,
   ResearchRunDetailPage,
 } from './pages/ResearchRunDetailPage'
-import { MINING_PRESET_OPEN_KEY } from './lib/miningPresetDeepLink'
+import { MINING_PRESET_OPEN_KEY, readMiningPresetKeyFromUrlSearch } from './lib/miningPresetDeepLink'
 import { ResearchJobsPage } from './pages/ResearchJobsPage'
 import { ResearchTopicCandidatesPage } from './pages/ResearchTopicCandidatesPage'
 
@@ -49,6 +49,7 @@ function readInitialActiveFromPath(): TopNavItemId {
   if (typeof window === 'undefined') return 'forge'
   if (isRawMineArchivesPath(window.location.pathname)) return 'rawMineArchives'
   if (parseResearchRunDetailFromPathname(window.location.pathname)) return 'research'
+  if (readMiningPresetKeyFromUrlSearch()) return 'miningPresets'
   return 'forge'
 }
 
@@ -227,6 +228,7 @@ export default function App() {
     try {
       if (parseResearchRunDetailFromPathname(window.location.pathname)) return
       if (isRawMineArchivesPath(window.location.pathname)) return
+      if (readMiningPresetKeyFromUrlSearch()) return
       const k = sessionStorage.getItem(MINING_PRESET_OPEN_KEY)?.trim()
       if (k) setActive('miningPresets')
     } catch {

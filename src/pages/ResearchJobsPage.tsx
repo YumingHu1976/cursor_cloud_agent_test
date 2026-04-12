@@ -33,7 +33,7 @@ import {
   readRuleCandidateDraftsFromStorage,
   readTemplateCandidateDraftsFromStorage,
 } from '../lib/researchCandidateDedupe'
-import { openMiningPresetLibraryInNewTab } from '../lib/miningPresetDeepLink'
+import { openMiningPresetDetailInNewTab } from '../lib/miningPresetDeepLink'
 import { getResearchJobScheduleDisplay } from '../lib/researchJobScheduleDisplay'
 import { deriveResearchJobsWorkflowSuggestion } from '../lib/researchWorkflowSuggestions'
 import { ResearchRunContentPanel, type RunBodyView } from '../components/ResearchRunContentPanel'
@@ -1745,9 +1745,9 @@ export function ResearchJobsPage(props: {
                       <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                         <button
                           type="button"
-                          title="在新标签页打开挖矿模板库并选中该模板（若列表中存在）"
+                          title="在新标签页直接打开该 MiningPreset 的编辑区（名称、描述、prompt 等）"
                           className="w-fit text-left text-sm font-semibold text-teal-100 underline decoration-teal-400/50 hover:text-white"
-                          onClick={() => openMiningPresetLibraryInNewTab(selected.presetKey)}
+                          onClick={() => openMiningPresetDetailInNewTab(selected.presetKey)}
                         >
                           {selectedMiningPreset?.name?.trim() || selected.presetKey}
                         </button>
