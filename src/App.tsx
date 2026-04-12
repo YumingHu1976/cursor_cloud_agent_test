@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ForgeWorkbench } from './pages/ForgeWorkbench'
 import { AssetsOverviewPage } from './pages/AssetsOverviewPage'
-import { TopNav, type TopNavItemId } from './components/TopNav'
+import { TopNav, type NavGroupConfig, type TopNavItem, type TopNavItemId } from './components/TopNav'
 import { AgentProfilesPage } from './pages/AgentProfilesPage'
 import { PromptTemplatesPage } from './pages/PromptTemplatesPage'
 import { ForgeRulesPage } from './pages/ForgeRulesPage'
@@ -50,87 +50,121 @@ function readInitialResearchRunDetail(): { jobId: string; runId: string } | null
 }
 
 export default function App() {
-  const navItems = useMemo(
-    () => [
+  /** 顶栏分组：少量一级入口 + 下拉，避免全站平铺；研究组突出「定时研究」主实验入口 */
+  const navGroups = useMemo((): NavGroupConfig[] => {
+    const forge: TopNavItem = {
+      id: 'forge',
+      label: 'Prompt 锻造台',
+      description: '身份模板 × 结构模板 × 规则经验 × 变换 → Prompt 预览',
+    }
+    return [
       {
-        id: 'forge' as const,
-        label: 'Prompt 锻造台',
-        description: '身份模板 × 结构模板 × 规则经验 × 变换 → Prompt 预览',
+        id: 'grp-workbench',
+        label: '工作台',
+        items: [forge],
       },
       {
-        id: 'assets' as const,
-        label: '资产总览',
-        description: '系统已沉淀资产清单、数量、存储键与入口纠偏',
+        id: 'grp-assets',
+        label: '资产',
+        items: [
+          {
+            id: 'assets',
+            label: '资产总览',
+            description: '系统已沉淀资产清单、数量、存储键与入口纠偏',
+          },
+          {
+            id: 'agentProfiles',
+            label: '身份模板库',
+            description: 'AgentProfile：谁在写、凭什么写、如何写',
+          },
+          {
+            id: 'promptTemplates',
+            label: 'Prompt 模板库',
+            description: 'PromptTemplate：结构块装配，而非整段大文本',
+          },
+          {
+            id: 'forgeRules',
+            label: '规则/经验库',
+            description: 'ForgeRule / distilledRules：可开关、可注入、可沉淀',
+          },
+          {
+            id: 'promptArchives',
+            label: 'Prompt 档案库',
+            description: '原始 Prompt 本地归档、结构拆解、进入单维提炼',
+          },
+        ],
       },
       {
-        id: 'agentProfiles' as const,
-        label: '身份模板库',
-        description: 'AgentProfile：谁在写、凭什么写、如何写',
+        id: 'grp-research',
+        label: '研究',
+        highlight: true,
+        items: [
+          {
+            id: 'research',
+            label: '定时研究',
+            description: '主实验入口：选任务 → runs / 远端原矿 / 归档与候选（Cron 控制面 v1）',
+          },
+          {
+            id: 'miningPresets',
+            label: '挖矿模板库',
+            description: 'MiningPreset：定时研究用挖矿 prompt 真源（服务端 JSON + 内置）',
+          },
+          {
+            id: 'rawMineArchives',
+            label: '原矿档案库',
+            description: 'RawMineArchive：run 完整 Markdown 本地归档 + 派生 JSON',
+          },
+          {
+            id: 'researchTopicCandidates',
+            label: '研究选题候选',
+            description: 'ResearchTopicCandidateDraft：列表、来源与最小字段编辑',
+          },
+        ],
       },
       {
-        id: 'promptTemplates' as const,
-        label: 'Prompt 模板库',
-        description: 'PromptTemplate：结构块装配，而非整段大文本',
+        id: 'grp-refine',
+        label: '提炼 / 测试',
+        items: [
+          {
+            id: 'dimensionRefinement',
+            label: '单维提炼台',
+            description: '多档案 × 固定维度 → 百炼提炼 → 结果归档',
+          },
+          {
+            id: 'llmPlayground',
+            label: 'LLM 测试台',
+            description: '百炼接入骨架 + 最小联通测试',
+          },
+          {
+            id: 'decomposer',
+            label: '内容拆解器',
+            description: '把内容拆成可编辑结构（DecompositionResult）',
+          },
+        ],
       },
       {
-        id: 'forgeRules' as const,
-        label: '规则/经验库',
-        description: 'ForgeRule / distilledRules：可开关、可注入、可沉淀',
+        id: 'grp-more',
+        label: '更多',
+        items: [
+          {
+            id: 'legacy',
+            label: '旧链路（保留）',
+            description: 'Script / Storyboard / Eval 暂时保留，但不作为主轴',
+          },
+          {
+            id: 'about',
+            label: '定位',
+            description: '为什么 StoryForge 的核心是“锻造与沉淀”',
+          },
+          {
+            id: 'mining',
+            label: '旧版挖矿任务',
+            description: '已从主导航收纳；避免误用 inbound/callback 链路',
+          },
+        ],
       },
-      {
-        id: 'miningPresets' as const,
-        label: '挖矿模板库',
-        description: 'MiningPreset：定时研究用挖矿 prompt 真源（服务端 JSON + 内置）',
-      },
-      // 旧版「挖矿任务」已从主导航移除，避免误用 inbound/callback 链路；页面文件仍保留（MiningTasksPage）。
-      {
-        id: 'research' as const,
-        label: '定时研究',
-        description: 'Cron 控制面：创建/启停/手动 run/查看 runs（v1）',
-      },
-      {
-        id: 'rawMineArchives' as const,
-        label: '原矿档案库',
-        description: 'RawMineArchive：run 完整 Markdown 本地归档 + 派生 JSON',
-      },
-      {
-        id: 'researchTopicCandidates' as const,
-        label: '研究选题候选',
-        description: 'ResearchTopicCandidateDraft：列表、来源与最小字段编辑',
-      },
-      {
-        id: 'promptArchives' as const,
-        label: 'Prompt 档案库',
-        description: '原始 Prompt 本地归档、结构拆解、进入单维提炼',
-      },
-      {
-        id: 'dimensionRefinement' as const,
-        label: '单维提炼台',
-        description: '多档案 × 固定维度 → 百炼提炼 → 结果归档',
-      },
-      {
-        id: 'llmPlayground' as const,
-        label: 'LLM 测试台',
-        description: '百炼接入骨架 + 最小联通测试',
-      },
-      {
-        id: 'decomposer' as const,
-        label: '内容拆解器',
-        description: '把内容拆成可编辑结构（DecompositionResult）',
-      },
-      {
-        id: 'legacy' as const,
-        label: '旧链路（保留）',
-        description: 'Script / Storyboard / Eval 暂时保留，但不作为主轴',
-      },
-      {
-        id: 'about' as const,
-        label: '定位',
-        description: '为什么 StoryForge 的核心是“锻造与沉淀”',
-      },
-    ],
-    [],
-  )
+    ]
+  }, [])
 
   const [active, setActive] = useState<TopNavItemId>(readInitialActiveFromPath)
   const [promptArchiveNav, setPromptArchiveNav] = useState<PromptArchiveNav>({
@@ -196,7 +230,7 @@ export default function App() {
 
   return (
     <div className="min-h-full">
-      <TopNav items={navItems} active={active} onChange={goNav} />
+      <TopNav groups={navGroups} active={active} onChange={goNav} />
 
       <main
         className={[

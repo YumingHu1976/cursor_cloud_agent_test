@@ -27,6 +27,8 @@ import {
   listRawMineArchivesMeta,
   updateRawMineArchive,
 } from './rawMineArchivesStore.mjs'
+import { runMinimalSmeltProtocol } from './minimalSmeltProtocol.mjs'
+import { buildSmeltInputPackage } from './smeltInputPackage.mjs'
 
 function ok(res, data) {
   return res.json({ ok: true, data })
@@ -46,6 +48,56 @@ function bad(res, status, code, message, details) {
 function normalizeScheduleType(x) {
   const s = String(x || '').trim()
   return s === 'every' ? 'every' : s === 'at' ? 'at' : 'cron'
+}
+
+const SMELT_DRAFT_MAX_FILES = 20
+
+/**
+ * 最小熔矿入口：校验 selectedFileIds（非空数组、每项非空字符串、trim、去重、数量上限）。
+ * @returns {{ ok: true, fileIds: string[] } | { ok: false, status: number, code: string, message: string }}
+ */
+function normalizeSmeltDraftFileIds(body) {
+  const raw = body && typeof body === 'object' ? body.selectedFileIds : undefined
+  if (!Array.isArray(raw)) {
+    return { ok: false, status: 400, code: 'invalid_body', message: 'selectedFileIds 须为非空数组。' }
+  }
+  const out = []
+  const seen = new Set()
+  for (let i = 0; i < raw.length; i++) {
+    const x = raw[i]
+    if (typeof x !== 'string') {
+      return {
+        ok: false,
+        status: 400,
+        code: 'invalid_body',
+        message: `selectedFileIds[${i}] 须为字符串。`,
+      }
+    }
+    const t = x.trim()
+    if (!t) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'invalid_body',
+        message: `selectedFileIds[${i}] 不能为空或仅空白。`,
+      }
+    }
+    if (seen.has(t)) continue
+    seen.add(t)
+    out.push(t)
+  }
+  if (out.length === 0) {
+    return { ok: false, status: 400, code: 'invalid_body', message: '至少提供一个有效的文件 id。' }
+  }
+  if (out.length > SMELT_DRAFT_MAX_FILES) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'invalid_body',
+      message: `selectedFileIds 去重后数量不能超过 ${SMELT_DRAFT_MAX_FILES}。`,
+    }
+  }
+  return { ok: true, fileIds: out }
 }
 
 /**
@@ -359,6 +411,92 @@ export function registerResearchRoutes(app) {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_remote_raw_md_content_error', msg)
+    }
+  })
+
+  /**
+   * 熔矿输入包组装（Phase 5）：校验 selectedFileIds 后，经 Admin 逐个拉取远端 md 正文并合并；
+   * 不执行大模型、不持久化。
+   * POST body: { selectedFileIds: string[] }
+   */
+  app.post('/api/research/jobs/:jobId/smelt-drafts', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '').trim()
+      if (!jobId) {
+        return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
+      }
+      const norm = normalizeSmeltDraftFileIds(req.body || {})
+      if (!norm.ok) {
+        return bad(res, norm.status, norm.code, norm.message)
+      }
+
+      const built = await buildSmeltInputPackage(adminCfg, jobId, norm.fileIds)
+      if (!built.ok) {
+        return bad(res, built.status, built.code, built.message, built.details)
+      }
+      const p = built.pkg
+
+      return ok(res, {
+        jobId: p.jobId,
+        selectedCount: p.resolvedFiles.length,
+        resolvedFiles: p.resolvedFiles,
+        totalContentLength: p.totalContentLength,
+        combinedPreview: p.combinedPreview,
+        combinedContent: p.combinedContentOmittedForResponse ? null : p.combinedContent,
+        ...(p.combinedContentOmittedForResponse ? { combinedContentOmitted: true } : {}),
+        message: '已完成熔矿输入包组装（最小阶段）',
+        ...(p.folderSource !== undefined ? { folderSource: p.folderSource } : {}),
+        ...(p.folderIsFallback !== undefined ? { folderIsFallback: p.folderIsFallback } : {}),
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_smelt_drafts_error', msg)
+    }
+  })
+
+  /**
+   * 最小熔炼草案执行（Phase 6）：与 smelt-drafts 相同 body，在共享输入包上调用固定协议 + DashScope LLM。
+   * POST body: { selectedFileIds: string[] }
+   */
+  app.post('/api/research/jobs/:jobId/smelt-executions', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '').trim()
+      if (!jobId) {
+        return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
+      }
+      const norm = normalizeSmeltDraftFileIds(req.body || {})
+      if (!norm.ok) {
+        return bad(res, norm.status, norm.code, norm.message)
+      }
+
+      const built = await buildSmeltInputPackage(adminCfg, jobId, norm.fileIds)
+      if (!built.ok) {
+        return bad(res, built.status, built.code, built.message, built.details)
+      }
+      const p = built.pkg
+
+      const exec = await runMinimalSmeltProtocol({
+        jobId: p.jobId,
+        combinedContent: p.combinedContent,
+      })
+      if (!exec.ok) {
+        return bad(res, exec.status, exec.code, exec.message, exec.details)
+      }
+
+      return ok(res, {
+        jobId: p.jobId,
+        selectedCount: p.resolvedFiles.length,
+        resolvedFiles: p.resolvedFiles,
+        totalContentLength: p.totalContentLength,
+        commonPatterns: exec.data.commonPatterns,
+        promptGapHints: exec.data.promptGapHints,
+        nextMiningQuestions: exec.data.nextMiningQuestions,
+        smeltMarkdown: exec.data.smeltMarkdown,
+        message: '已生成最小熔炼草案',
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_smelt_executions_error', msg)
     }
   })
 

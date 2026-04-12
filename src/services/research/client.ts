@@ -243,6 +243,62 @@ export async function getRemoteRawMdContent(
   )
 }
 
+/** POST /api/research/jobs/:jobId/smelt-drafts — 组装远端正文熔矿输入包（Phase 5） */
+export type SmeltResolvedFile = {
+  fileId: string
+  name: string
+  contentLength: number
+}
+
+export type SmeltDraftsResult = {
+  jobId: string
+  selectedCount: number
+  resolvedFiles: SmeltResolvedFile[]
+  totalContentLength: number
+  combinedPreview: string
+  /** 合并全文；超过后端阈值时为 null，见 combinedContentOmitted */
+  combinedContent: string | null
+  combinedContentOmitted?: boolean
+  message: string
+  folderSource?: string
+  folderIsFallback?: boolean
+}
+
+export async function postSmeltDrafts(
+  jobId: string,
+  selectedFileIds: string[],
+): Promise<ApiResp<SmeltDraftsResult>> {
+  return requestJson(`/api/research/jobs/${encodeURIComponent(jobId)}/smelt-drafts`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ selectedFileIds }),
+  })
+}
+
+/** POST /api/research/jobs/:jobId/smelt-executions — 最小熔炼草案（Phase 6） */
+export type SmeltExecutionResult = {
+  jobId: string
+  selectedCount: number
+  resolvedFiles: SmeltResolvedFile[]
+  totalContentLength: number
+  commonPatterns: string[]
+  promptGapHints: string[]
+  nextMiningQuestions: string[]
+  smeltMarkdown: string
+  message: string
+}
+
+export async function postSmeltExecutions(
+  jobId: string,
+  selectedFileIds: string[],
+): Promise<ApiResp<SmeltExecutionResult>> {
+  return requestJson(`/api/research/jobs/${encodeURIComponent(jobId)}/smelt-executions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ selectedFileIds }),
+  })
+}
+
 export async function deleteJob(id: string): Promise<ApiResp<{ job: ResearchJob }>> {
   return requestJson(`/api/research/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }

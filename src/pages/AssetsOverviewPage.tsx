@@ -191,6 +191,71 @@ export function AssetsOverviewPage(props: {
         </div>
       </header>
 
+      <section className="rounded-xl border border-cyan-500/25 bg-gradient-to-br from-cyan-500/[0.12] via-black/20 to-black/40 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-cyan-50">研究主链路（推荐）</div>
+            <p className="mt-1 text-xs leading-relaxed text-white/55">
+              从「怎么挖」到「沉淀候选」；<span className="text-cyan-200/90">定时研究</span>是主实验入口。点击下方卡片直接跳转。
+            </p>
+          </div>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <button
+            type="button"
+            onClick={() => props.onNavigate('miningPresets')}
+            className="rounded-lg border border-white/10 bg-black/30 p-3 text-left transition hover:border-cyan-400/30 hover:bg-black/45"
+          >
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-semibold text-white/90">
+                1
+              </span>
+              <div className="min-w-0 text-sm font-semibold text-white/90">挖矿模板库</div>
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-white/50">配置「怎么挖」：MiningPreset 真源</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => props.onNavigate('research')}
+            className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 p-3 text-left ring-1 ring-cyan-400/25 transition hover:bg-cyan-500/25"
+          >
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-cyan-500/30 text-xs font-semibold text-cyan-50">
+                2
+              </span>
+              <div className="min-w-0 text-sm font-semibold text-cyan-50">定时研究</div>
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-cyan-100/70">主实验：建任务 / 跑 runs / 远端原矿 / 归档</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => props.onNavigate('rawMineArchives')}
+            className="rounded-lg border border-white/10 bg-black/30 p-3 text-left transition hover:border-cyan-400/30 hover:bg-black/45"
+          >
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-semibold text-white/90">
+                3
+              </span>
+              <div className="min-w-0 text-sm font-semibold text-white/90">原矿档案库</div>
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-white/50">查看已归档原矿与深读</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => props.onNavigate('researchTopicCandidates')}
+            className="rounded-lg border border-white/10 bg-black/30 p-3 text-left transition hover:border-cyan-400/30 hover:bg-black/45"
+          >
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-semibold text-white/90">
+                4
+              </span>
+              <div className="min-w-0 text-sm font-semibold text-white/90">研究选题候选</div>
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-white/50">把原矿 / run 沉淀为候选资产</p>
+          </button>
+        </div>
+      </section>
+
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <SummaryCard label="正式资产条数（合计）" value={String(summary.formalRecords)} hint="各数组型条数之和" />
         <SummaryCard label="草案资产条数（合计）" value={String(summary.draftRecords)} />
