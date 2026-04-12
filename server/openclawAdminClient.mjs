@@ -108,6 +108,23 @@ export async function getRunContent(cfg, jobId, runId) {
   )
 }
 
+/** Admin：列出某 job 安全目录下的远端 .md 原矿文件（未编码 id，由 Admin 返回）。 */
+export async function listJobRawMdFiles(cfg, jobId) {
+  return requestJson(cfg, 'GET', `/api/cron/jobs/${encodeURIComponent(jobId)}/raw-md-files`)
+}
+
+/**
+ * Admin：读取某 job 下指定原矿 md 正文。fileId 为未编码的原始 id/relativePath，拼 URL 时必须 encodeURIComponent。
+ */
+export async function getJobRawMdFileContent(cfg, jobId, fileId) {
+  const encodedFileId = encodeURIComponent(String(fileId || '').trim())
+  return requestJson(
+    cfg,
+    'GET',
+    `/api/cron/jobs/${encodeURIComponent(jobId)}/raw-md-files/${encodedFileId}/content`,
+  )
+}
+
 export async function deleteJob(cfg, jobId) {
   return requestJson(cfg, 'DELETE', `/api/cron/jobs/${encodeURIComponent(jobId)}`)
 }

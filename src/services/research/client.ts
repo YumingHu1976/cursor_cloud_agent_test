@@ -195,6 +195,54 @@ export async function getResearchRunContent(
   )
 }
 
+/** Admin 列出的单条远端原矿 md；id 为未编码原始文件名 / relativePath */
+export type RemoteRawMdFileRow = {
+  id: string
+  name: string
+  relativePath: string
+  size: number
+  modifiedAt: string
+}
+
+/** GET /api/research/jobs/:jobId/remote-raw-md-files — 薄代理 Admin */
+export type RemoteRawMdListPayload = {
+  jobId?: string
+  folderPath?: string
+  folderSource?: string
+  folderIsFallback?: boolean
+  files?: RemoteRawMdFileRow[]
+  [key: string]: unknown
+}
+
+/** GET .../remote-raw-md-files/:fileId/content */
+export type RemoteRawMdContentPayload = {
+  jobId?: string
+  fileId?: string
+  name?: string
+  content?: string
+  contentSource?: string
+  summary?: string
+  size?: number
+  modifiedAt?: string
+  [key: string]: unknown
+}
+
+export async function listRemoteRawMdFiles(
+  jobId: string,
+): Promise<ApiResp<RemoteRawMdListPayload>> {
+  return requestJson(`/api/research/jobs/${encodeURIComponent(jobId)}/remote-raw-md-files`)
+}
+
+/** fileId 须为未编码的原始 id；请求路径中会 encodeURIComponent(fileId) */
+export async function getRemoteRawMdContent(
+  jobId: string,
+  fileId: string,
+): Promise<ApiResp<RemoteRawMdContentPayload>> {
+  return requestJson(
+    `/api/research/jobs/${encodeURIComponent(jobId)}/remote-raw-md-files/${encodeURIComponent(fileId)}/content`,
+  )
+}
+
 export async function deleteJob(id: string): Promise<ApiResp<{ job: ResearchJob }>> {
   return requestJson(`/api/research/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }

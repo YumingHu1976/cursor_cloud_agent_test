@@ -2,7 +2,9 @@ import {
   createJob,
   deleteJob,
   getCronStatus,
+  getJobRawMdFileContent,
   getRunContent,
+  listJobRawMdFiles,
   listJobs,
   listRuns,
   loadOpenClawAdminConfig,
@@ -307,6 +309,56 @@ export function registerResearchRoutes(app) {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_run_content_error', msg)
+    }
+  })
+
+  /** 远端原矿 md 列表（薄代理 Admin GET .../raw-md-files） */
+  app.get('/api/research/jobs/:jobId/remote-raw-md-files', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '').trim()
+      if (!jobId) {
+        return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
+      }
+      const r = await listJobRawMdFiles(adminCfg, jobId)
+      if (!r.ok) {
+        const st =
+          r.error?.details && typeof r.error.details === 'object' && 'status' in r.error.details
+            ? Number(r.error.details.status)
+            : NaN
+        const httpStatus = Number.isFinite(st) && st >= 400 && st < 600 ? st : 502
+        return bad(res, httpStatus, r.error.code, r.error.message, r.error.details)
+      }
+      return ok(res, r.data ?? {})
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_remote_raw_md_list_error', msg)
+    }
+  })
+
+  /**
+   * 远端原矿 md 正文（薄代理 Admin）。
+   * req.params.fileId 为解码后的原始文件名；转发 Admin 时必须再次 encodeURIComponent(fileId)。
+   */
+  app.get('/api/research/jobs/:jobId/remote-raw-md-files/:fileId/content', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '').trim()
+      const fileId = String(req.params.fileId || '').trim()
+      if (!jobId || !fileId) {
+        return bad(res, 400, 'invalid_params', 'jobId 与 fileId 均不能为空。')
+      }
+      const r = await getJobRawMdFileContent(adminCfg, jobId, fileId)
+      if (!r.ok) {
+        const st =
+          r.error?.details && typeof r.error.details === 'object' && 'status' in r.error.details
+            ? Number(r.error.details.status)
+            : NaN
+        const httpStatus = Number.isFinite(st) && st >= 400 && st < 600 ? st : 502
+        return bad(res, httpStatus, r.error.code, r.error.message, r.error.details)
+      }
+      return ok(res, r.data ?? {})
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_remote_raw_md_content_error', msg)
     }
   })
 

@@ -30,12 +30,17 @@ import {
   createRawMineArchive,
   cronStatus,
   deleteJob,
+  getRemoteRawMdContent,
   getResearchRunContent,
   listJobs,
+  listRemoteRawMdFiles,
   listResearchPresets,
   listRuns,
   patchJob,
   runJob,
+  type RemoteRawMdContentPayload,
+  type RemoteRawMdFileRow,
+  type RemoteRawMdListPayload,
   type ResearchJob,
   type ResearchPresetMeta,
   type ResearchRunContentPayload,
@@ -129,6 +134,33 @@ function mapAdminRunRow(x: unknown): ResearchRunItem {
   }
 }
 
+function formatRemoteBytes(n: unknown): string {
+  const x = typeof n === 'number' && Number.isFinite(n) ? n : 0
+  if (x < 1024) return `${x} B`
+  if (x < 1024 * 1024) return `${(x / 1024).toFixed(1)} KB`
+  return `${(x / (1024 * 1024)).toFixed(2)} MB`
+}
+
+function remoteFilesFromPayload(d: RemoteRawMdListPayload | null): RemoteRawMdFileRow[] {
+  const files = d?.files
+  if (!Array.isArray(files)) return []
+  const out: RemoteRawMdFileRow[] = []
+  for (const x of files) {
+    if (!x || typeof x !== 'object') continue
+    const o = x as Record<string, unknown>
+    const id = typeof o.id === 'string' ? o.id.trim() : ''
+    if (!id) continue
+    out.push({
+      id,
+      name: typeof o.name === 'string' ? o.name : id,
+      relativePath: typeof o.relativePath === 'string' ? o.relativePath : id,
+      size: typeof o.size === 'number' && Number.isFinite(o.size) ? o.size : 0,
+      modifiedAt: typeof o.modifiedAt === 'string' ? o.modifiedAt : '',
+    })
+  }
+  return out
+}
+
 export function ResearchJobsPage(props: {
   onBackToForge: () => void
   onOpenAssets?: () => void
@@ -161,6 +193,18 @@ export function ResearchJobsPage(props: {
   } | null>(null)
   const [rawArchiveBusy, setRawArchiveBusy] = useState(false)
 
+  /** 远端原矿（OpenClaw Admin 磁盘）浏览：仅内存状态，不做熔炼持久化 */
+  const [remoteRawOpen, setRemoteRawOpen] = useState(false)
+  const [remoteRawLoading, setRemoteRawLoading] = useState(false)
+  const [remoteRawErr, setRemoteRawErr] = useState('')
+  const [remoteRawList, setRemoteRawList] = useState<RemoteRawMdListPayload | null>(null)
+  const [remoteCheckedIds, setRemoteCheckedIds] = useState<Set<string>>(() => new Set())
+  const [remotePreviewId, setRemotePreviewId] = useState<string | null>(null)
+  const [remotePreviewLoading, setRemotePreviewLoading] = useState(false)
+  const [remotePreviewErr, setRemotePreviewErr] = useState('')
+  const [remotePreviewPayload, setRemotePreviewPayload] = useState<RemoteRawMdContentPayload | null>(null)
+  const [remoteMdView, setRemoteMdView] = useState<RunBodyView>('render')
+
   const [, setRuleDrafts] = useLocalStorageJsonState<RuleCandidateDraft[]>(
     ruleCandidateDraftRepo.storageKey,
     [],
@@ -175,6 +219,46 @@ export function ResearchJobsPage(props: {
   )
 
   const runsSorted = useMemo(() => sortRunsLatestFirst(runs), [runs])
+
+  useEffect(() => {
+    setRemoteRawOpen(false)
+    setRemoteRawLoading(false)
+    setRemoteRawErr('')
+    setRemoteRawList(null)
+    setRemoteCheckedIds(new Set())
+    setRemotePreviewId(null)
+    setRemotePreviewLoading(false)
+    setRemotePreviewErr('')
+    setRemotePreviewPayload(null)
+    setRemoteMdView('render')
+  }, [selectedId])
+
+  useEffect(() => {
+    if (!remoteRawOpen || !selected) {
+      if (!remoteRawOpen) {
+        setRemoteRawLoading(false)
+      }
+      return
+    }
+    let cancelled = false
+    setRemoteRawLoading(true)
+    setRemoteRawErr('')
+    void (async () => {
+      const r = await listRemoteRawMdFiles(selected.id)
+      if (cancelled) return
+      setRemoteRawLoading(false)
+      if (!r.ok) {
+        setRemoteRawErr(`${r.error.code}: ${r.error.message}`)
+        setRemoteRawList(null)
+        return
+      }
+      setRemoteRawList(r.data as RemoteRawMdListPayload)
+      setRemoteRawErr('')
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [remoteRawOpen, selected?.id])
 
   useEffect(() => {
     if (!runsSorted.length) {
@@ -868,6 +952,24 @@ export function ResearchJobsPage(props: {
                     >
                       删除
                     </button>
+                    <button
+                      type="button"
+                      className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100 hover:bg-amber-500/20"
+                      onClick={() => {
+                        setRemoteRawOpen((o) => {
+                          const next = !o
+                          if (!next) {
+                            setRemotePreviewId(null)
+                            setRemotePreviewPayload(null)
+                            setRemotePreviewErr('')
+                            setRemotePreviewLoading(false)
+                          }
+                          return next
+                        })
+                      }}
+                    >
+                      {remoteRawOpen ? '收起远端原矿' : '查看远端原矿'}
+                    </button>
                   </div>
                 </div>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -893,6 +995,187 @@ export function ResearchJobsPage(props: {
                   />
                 </div>
               </div>
+
+              {remoteRawOpen && selected && (
+                <div className="rounded-xl border border-amber-500/25 bg-amber-950/20 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-sm font-semibold text-amber-100/95">远端原矿（OpenClaw Admin）</div>
+                    <button
+                      type="button"
+                      className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-white/80 hover:bg-white/10"
+                      onClick={() => {
+                        if (!selected) return
+                        setRemoteRawLoading(true)
+                        setRemoteRawErr('')
+                        void (async () => {
+                          const r = await listRemoteRawMdFiles(selected.id)
+                          setRemoteRawLoading(false)
+                          if (!r.ok) {
+                            setRemoteRawErr(`${r.error.code}: ${r.error.message}`)
+                            setRemoteRawList(null)
+                            return
+                          }
+                          setRemoteRawList(r.data as RemoteRawMdListPayload)
+                          setRemoteRawErr('')
+                        })()
+                      }}
+                      disabled={remoteRawLoading}
+                    >
+                      刷新列表
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-white/45">
+                    数据源为 Admin 远端目录，与本地 RawMineArchive 归档无关；多选仅保存在当前页内存。
+                  </p>
+                  {typeof remoteRawList?.folderSource === 'string' && remoteRawList.folderSource.trim() ? (
+                    <div className="mt-2 text-[11px] text-white/50">
+                      <span className="text-white/35">folderSource</span> {remoteRawList.folderSource}
+                    </div>
+                  ) : null}
+                  {remoteRawList?.folderIsFallback === true ? (
+                    <div className="mt-1 rounded border border-amber-400/20 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-100/90">
+                      目录来源为推导值（fallback）
+                    </div>
+                  ) : null}
+                  {remoteRawLoading && <div className="mt-3 text-sm text-white/55">加载文件列表中…</div>}
+                  {remoteRawErr && !remoteRawLoading && (
+                    <div className="mt-3 text-sm text-red-300">{remoteRawErr}</div>
+                  )}
+                  {!remoteRawLoading && !remoteRawErr && remoteRawList && (
+                    <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,44%)_minmax(0,56%)]">
+                      <div className="min-h-0 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-xs font-semibold text-white/70">
+                            文件（{remoteFilesFromPayload(remoteRawList).length}）
+                          </div>
+                          <button
+                            type="button"
+                            className="rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-white/75 hover:bg-white/10"
+                            onClick={() => {
+                              const ids = remoteFilesFromPayload(remoteRawList).map((f) => f.id)
+                              setRemoteCheckedIds(new Set(ids))
+                            }}
+                          >
+                            全选当前列表
+                          </button>
+                        </div>
+                        <div className="max-h-[min(52vh,520px)] space-y-1 overflow-y-auto rounded-lg border border-white/10 bg-black/25 p-2">
+                          {remoteFilesFromPayload(remoteRawList).length === 0 ? (
+                            <div className="p-3 text-sm text-white/50">当前目录下暂无 .md 文件。</div>
+                          ) : (
+                            remoteFilesFromPayload(remoteRawList).map((f) => {
+                              const active = remotePreviewId === f.id
+                              return (
+                                <div
+                                  key={f.id}
+                                  role="button"
+                                  tabIndex={0}
+                                  onClick={() => {
+                                    if (!selected) return
+                                    setRemotePreviewId(f.id)
+                                    setRemotePreviewErr('')
+                                    setRemotePreviewPayload(null)
+                                    setRemoteMdView('render')
+                                    setRemotePreviewLoading(true)
+                                    void (async () => {
+                                      const r = await getRemoteRawMdContent(selected.id, f.id)
+                                      setRemotePreviewLoading(false)
+                                      if (!r.ok) {
+                                        setRemotePreviewErr(`${r.error.code}: ${r.error.message}`)
+                                        return
+                                      }
+                                      setRemotePreviewPayload(r.data as RemoteRawMdContentPayload)
+                                    })()
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault()
+                                      ;(e.currentTarget as HTMLDivElement).click()
+                                    }
+                                  }}
+                                  className={[
+                                    'flex cursor-pointer items-start gap-2 rounded-md border p-2 text-left text-sm transition',
+                                    active ? 'border-amber-400/40 bg-amber-500/15' : 'border-white/10 bg-black/20 hover:bg-black/35',
+                                  ].join(' ')}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    className="mt-1 shrink-0"
+                                    checked={remoteCheckedIds.has(f.id)}
+                                    onChange={() => {
+                                      setRemoteCheckedIds((prev) => {
+                                        const next = new Set(prev)
+                                        if (next.has(f.id)) next.delete(f.id)
+                                        else next.add(f.id)
+                                        return next
+                                      })
+                                    }}
+                                    onClick={(e) => e.stopPropagation()}
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="font-medium text-white/90">{f.name || f.id}</div>
+                                    <div className="mt-0.5 text-[11px] text-white/45">
+                                      {formatRemoteBytes(f.size)} · {f.modifiedAt || '—'}
+                                    </div>
+                                  </div>
+                                </div>
+                              )
+                            })
+                          )}
+                        </div>
+                      </div>
+                      <div className="min-h-0 rounded-lg border border-white/10 bg-black/20 p-3">
+                        <div className="text-xs font-semibold text-white/75">正文预览</div>
+                        {!remotePreviewId && (
+                          <div className="mt-2 text-sm text-white/45">点击左侧文件加载 Markdown。</div>
+                        )}
+                        {remotePreviewId && remotePreviewLoading && (
+                          <div className="mt-2 text-sm text-white/55">加载正文中…</div>
+                        )}
+                        {remotePreviewErr && !remotePreviewLoading && (
+                          <div className="mt-2 text-sm text-red-300">{remotePreviewErr}</div>
+                        )}
+                        {remotePreviewId && !remotePreviewLoading && !remotePreviewErr && remotePreviewPayload && (
+                          <>
+                            <div className="mt-2 flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setRemoteMdView('render')}
+                                className={[
+                                  'rounded-md px-2.5 py-1.5 text-xs font-semibold',
+                                  remoteMdView === 'render'
+                                    ? 'bg-cyan-500/25 text-cyan-100'
+                                    : 'border border-white/15 bg-white/5 text-white/70 hover:bg-white/10',
+                                ].join(' ')}
+                              >
+                                Markdown 渲染
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRemoteMdView('raw')}
+                                className={[
+                                  'rounded-md px-2.5 py-1.5 text-xs font-semibold',
+                                  remoteMdView === 'raw'
+                                    ? 'bg-cyan-500/25 text-cyan-100'
+                                    : 'border border-white/15 bg-white/5 text-white/70 hover:bg-white/10',
+                                ].join(' ')}
+                              >
+                                Raw
+                              </button>
+                            </div>
+                            <div className="mt-3 min-h-0">
+                              <ResearchRunContentPanel
+                                view={remoteMdView}
+                                markdown={String(remotePreviewPayload.content ?? '')}
+                              />
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="rounded-xl border border-white/10 bg-black/20 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
