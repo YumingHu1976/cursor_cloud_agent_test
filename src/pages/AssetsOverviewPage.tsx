@@ -15,7 +15,7 @@ import {
   formatCountForEntry,
   summarizeRegistryCounts,
 } from '../lib/readAssetOverviewCounts'
-import { listJobs, listMiningPresets, listRawMineArchives } from '../services/research/client'
+import { listJobs, listMiningPresets, listRawMineArchives, listSmeltPromptProfiles } from '../services/research/client'
 import type { MiningPreset, ResearchJob } from '../services/research/client'
 
 function tierBadgeClass(tier: string) {
@@ -68,6 +68,8 @@ export function AssetsOverviewPage(props: {
     }> | null
   >(null)
   const [rawMineErr, setRawMineErr] = useState(false)
+  const [smeltProfileN, setSmeltProfileN] = useState<number | null>(null)
+  const [smeltProfileErr, setSmeltProfileErr] = useState(false)
   const [expandedInstance, setExpandedInstance] = useState<InstanceCatalogId | null>(null)
 
   const refreshLocal = useCallback(() => {
@@ -89,7 +91,12 @@ export function AssetsOverviewPage(props: {
   useEffect(() => {
     let cancelled = false
     ;(async () => {
-      const [r, m, raw] = await Promise.all([listJobs(), listMiningPresets(), listRawMineArchives()])
+      const [r, m, raw, smelt] = await Promise.all([
+        listJobs(),
+        listMiningPresets(),
+        listRawMineArchives(),
+        listSmeltPromptProfiles(),
+      ])
       if (cancelled) return
       if (r.ok) {
         setResearchJobs(r.data.items)
@@ -111,6 +118,13 @@ export function AssetsOverviewPage(props: {
       } else {
         setRawMineArchives(null)
         setRawMineErr(true)
+      }
+      if (smelt.ok) {
+        setSmeltProfileN((smelt.data.items || []).length)
+        setSmeltProfileErr(false)
+      } else {
+        setSmeltProfileN(null)
+        setSmeltProfileErr(true)
       }
     })()
     return () => {
@@ -158,9 +172,24 @@ export function AssetsOverviewPage(props: {
         else if (rawMineN == null) count = '加载中…'
         else count = String(rawMineN)
       }
+      if (e.id === 'smelt_prompt_profile') {
+        if (smeltProfileErr) count = '（未能拉取）'
+        else if (smeltProfileN == null) count = '加载中…'
+        else count = String(smeltProfileN)
+      }
       return { entry: e, count }
     })
-  }, [tick, researchN, researchErr, miningPresetN, miningPresetErr, rawMineN, rawMineErr])
+  }, [
+    tick,
+    researchN,
+    researchErr,
+    miningPresetN,
+    miningPresetErr,
+    rawMineN,
+    rawMineErr,
+    smeltProfileN,
+    smeltProfileErr,
+  ])
 
   const summary = useMemo(() => summarizeRegistryCounts(ASSET_REGISTRY), [tick])
 
@@ -196,11 +225,18 @@ export function AssetsOverviewPage(props: {
           <div className="min-w-0">
             <div className="text-sm font-semibold text-cyan-50">研究主链路（推荐）</div>
             <p className="mt-1 text-xs leading-relaxed text-white/55">
-              从「怎么挖」到「沉淀候选」；<span className="text-cyan-200/90">定时研究</span>是主实验入口。点击下方卡片直接跳转。
+              从「怎么挖」到「怎么熔」再到「沉淀候选」：
+              <span className="text-cyan-200/90"> MiningPreset</span>（挖矿）→
+              <span className="text-cyan-200/90"> 定时研究 / 远端原矿</span> →
+              <span className="text-cyan-200/90"> SmeltPromptProfile</span>（熔炼工艺）→
+              <span className="text-cyan-200/90"> 熔炼草案</span>（当次生成）→
+              <span className="text-white/60"> 候选资产</span> →
+              <span className="text-white/60"> 正式资产 / 治理沉淀</span>。
+              点击下方卡片进入各页。
             </p>
           </div>
         </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <button
             type="button"
             onClick={() => props.onNavigate('miningPresets')}
@@ -225,7 +261,24 @@ export function AssetsOverviewPage(props: {
               </span>
               <div className="min-w-0 text-sm font-semibold text-cyan-50">定时研究</div>
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-cyan-100/70">主实验：建任务 / 跑 runs / 远端原矿 / 归档</p>
+            <p className="mt-2 text-[11px] leading-relaxed text-cyan-100/70">
+              主实验：任务 / runs / 远端原矿；熔炼为显式三步（选原矿 → 选已发布熔炼 Prompt → 生成草案）
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => props.onNavigate('smeltPromptProfiles')}
+            className="rounded-lg border border-white/10 bg-black/30 p-3 text-left transition hover:border-cyan-400/30 hover:bg-black/45"
+          >
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-semibold text-white/90">
+                3
+              </span>
+              <div className="min-w-0 text-sm font-semibold text-white/90">熔炼 Prompt</div>
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-white/50">
+              SmeltPromptProfile：规定原矿→熔炼草案的分析层级、输出结构与禁区；在定时研究中选用
+            </p>
           </button>
           <button
             type="button"
@@ -234,7 +287,7 @@ export function AssetsOverviewPage(props: {
           >
             <div className="flex items-center gap-2">
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-semibold text-white/90">
-                3
+                4
               </span>
               <div className="min-w-0 text-sm font-semibold text-white/90">原矿档案库</div>
             </div>
@@ -247,7 +300,7 @@ export function AssetsOverviewPage(props: {
           >
             <div className="flex items-center gap-2">
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-semibold text-white/90">
-                4
+                5
               </span>
               <div className="min-w-0 text-sm font-semibold text-white/90">研究选题候选</div>
             </div>

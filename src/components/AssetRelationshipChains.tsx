@@ -47,11 +47,12 @@ export function AssetRelationshipChains() {
             'MiningPreset（内置 researchPresets.mjs + server/data/miningPresets.json 合并）',
             '→ 定时研究：presetKey 创建任务；后端展开 prompt 为 message → OpenClaw Admin 执行',
             '→ ResearchJob / runs（OpenClaw Admin / Cron）',
+            '→ 远端原矿（Admin 目录 md）+ SmeltPromptProfile：勾选原矿后选择已发布熔炼配方，再「开始熔矿」「生成熔炼草案」；配方约束 analysisLayer 与输出边界；结果带配方元数据与轻量 snapshot（当次响应，非 SmeltBatch 持久化）',
             '→ RawMineArchive（server/data/rawMineArchives.json）：用户在「定时研究」页手动「归档为原矿」；Markdown 真源 + 派生 JSON',
             '→ 候选：ResearchTopicCandidateDraft / RuleCandidateDraft / TemplateCandidateDraft（仍手动写入，比原矿更下游）',
             '→ 证据：原矿含 job/run；候选另含 envelope + job/run id（均非自动）',
           ]}
-          foot="明确：MiningPreset 不是 PromptTemplate；RawMineArchive 不是候选；不做 cron 完成后自动归档或自动写入候选；OpenClaw 仍为任务/run 真源。"
+          foot="明确：MiningPreset 不是 PromptTemplate；SmeltPromptProfile 是熔炼工艺资产（非挖矿 prompt）；RawMineArchive 不是候选；不做 cron 完成后自动归档或自动写入候选；OpenClaw 仍为任务/run 真源。"
         />
 
         <ChainCard

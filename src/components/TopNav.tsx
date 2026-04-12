@@ -7,6 +7,7 @@ export type TopNavItemId =
   | 'promptTemplates'
   | 'forgeRules'
   | 'miningPresets'
+  | 'smeltPromptProfiles'
   | 'mining'
   | 'research'
   | 'rawMineArchives'

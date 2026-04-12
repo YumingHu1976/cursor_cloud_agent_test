@@ -4,6 +4,7 @@ import type {
   RuleCandidateDraft,
   TemplateCandidateDraft,
 } from '../domain/models'
+import { SMELT_ANALYSIS_LAYER_LABELS, type SmeltPromptProfile } from '../domain/smeltPromptProfile'
 import {
   researchTopicCandidateDraftRepo,
   ruleCandidateDraftRepo,
@@ -36,6 +37,7 @@ import {
   listRemoteRawMdFiles,
   listResearchPresets,
   listRuns,
+  listSmeltPromptProfiles,
   patchJob,
   postSmeltDrafts,
   postSmeltExecutions,
@@ -50,6 +52,8 @@ import {
   type ResearchRunContentPayload,
   type ResearchRunItem,
 } from '../services/research/client'
+
+const SMELT_PROFILE_LS_PREFIX = 'storyforge.lab.smeltPromptProfileKey.byJob.'
 
 function runContentCacheKey(jobId: string, runId: string) {
   return `${jobId}::${runId}`
@@ -169,6 +173,7 @@ export function ResearchJobsPage(props: {
   onBackToForge: () => void
   onOpenAssets?: () => void
   onOpenMiningPresets?: () => void
+  onOpenSmeltPromptProfiles?: () => void
   onOpenDimensionRefinement?: () => void
   onOpenResearchTopicCandidates?: () => void
   onOpenRawMineArchives?: () => void
@@ -223,6 +228,9 @@ export function ResearchJobsPage(props: {
     | null
   >(null)
   const [smeltExecMdView, setSmeltExecMdView] = useState<RunBodyView>('render')
+  const [smeltProfiles, setSmeltProfiles] = useState<SmeltPromptProfile[]>([])
+  const [smeltProfilesLoading, setSmeltProfilesLoading] = useState(false)
+  const [smeltProfileKey, setSmeltProfileKey] = useState('')
   const [remotePreviewId, setRemotePreviewId] = useState<string | null>(null)
   const [remotePreviewLoading, setRemotePreviewLoading] = useState(false)
   const [remotePreviewErr, setRemotePreviewErr] = useState('')
@@ -243,6 +251,67 @@ export function ResearchJobsPage(props: {
   )
 
   const runsSorted = useMemo(() => sortRunsLatestFirst(runs), [runs])
+
+  const selectedSmeltProfile = useMemo(
+    () => smeltProfiles.find((p) => p.key === smeltProfileKey) || null,
+    [smeltProfiles, smeltProfileKey],
+  )
+
+  useEffect(() => {
+    if (!selectedId) {
+      setSmeltProfiles([])
+      setSmeltProfileKey('')
+      return
+    }
+    setSmeltProfiles([])
+    let cancelled = false
+    setSmeltProfilesLoading(true)
+    void (async () => {
+      const r = await listSmeltPromptProfiles()
+      if (cancelled) return
+      setSmeltProfilesLoading(false)
+      if (!r.ok) {
+        setSmeltProfiles([])
+        setSmeltProfileKey('')
+        return
+      }
+      const published = (r.data.items || []).filter((p) => p.status === 'published')
+      setSmeltProfiles(published)
+      const lsKey = `${SMELT_PROFILE_LS_PREFIX}${selectedId}`
+      try {
+        const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(lsKey) : null
+        const pick = saved && published.some((p) => p.key === saved) ? saved : published[0]?.key || ''
+        setSmeltProfileKey(pick)
+        if (typeof localStorage !== 'undefined' && pick && saved !== pick) {
+          localStorage.setItem(lsKey, pick)
+        }
+      } catch {
+        const pick = published[0]?.key || ''
+        setSmeltProfileKey(pick)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [selectedId])
+
+  /** 列表刷新后：当前 key 若不在已发布列表中（例如曾记住的配方被改回 draft），回退到首个已发布并写回 localStorage */
+  useEffect(() => {
+    if (!selectedId || smeltProfilesLoading) return
+    if (smeltProfiles.length === 0) {
+      if (smeltProfileKey) setSmeltProfileKey('')
+      return
+    }
+    if (!smeltProfileKey || !smeltProfiles.some((p) => p.key === smeltProfileKey)) {
+      const pick = smeltProfiles[0].key
+      setSmeltProfileKey(pick)
+      try {
+        localStorage.setItem(`${SMELT_PROFILE_LS_PREFIX}${selectedId}`, pick)
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [selectedId, smeltProfiles, smeltProfilesLoading, smeltProfileKey])
 
   useEffect(() => {
     setRemoteRawOpen(false)
@@ -765,6 +834,13 @@ export function ResearchJobsPage(props: {
       <div className="rounded-xl border border-white/10 bg-black/25 p-4">
         <div className="text-sm font-semibold text-white/90">本页操作顺序（下一步做什么）</div>
         <p className="mt-1 text-[11px] text-white/45">按编号在屏幕上从上到下完成即可；右侧 runs 与正文区在选中任务后出现。</p>
+        <div className="mt-3 rounded-lg border border-amber-500/25 bg-amber-500/[0.08] px-3 py-2 text-[11px] leading-relaxed text-amber-50/90">
+          <span className="font-semibold text-amber-100/95">原矿熔炼（显式三步）：</span>
+          在下方「原矿 / 熔炼」区先勾选远端原矿，再选择当前使用的<strong className="text-white/90"> 已发布熔炼 Prompt</strong>
+          （SmeltPromptProfile：决定 analysisLayer 与输出边界），最后执行「开始熔矿 / 生成熔炼草案」。同一批原矿可按不同配方重熔，得到不同口径的草案。本次结果会附带所用配方的
+          <strong className="text-white/85"> name / key / version / analysisLayer</strong> 及
+          <strong className="text-white/85"> 轻量 snapshot</strong>（与结果区展示一致），便于复盘「这次是按什么工艺熔出来的」。
+        </div>
         <ol className="mt-3 grid list-none gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <li className="rounded-lg border border-white/10 bg-black/30 p-3">
             <div className="text-xs font-semibold text-white/80">
@@ -814,6 +890,15 @@ export function ResearchJobsPage(props: {
               onClick={() => props.onOpenMiningPresets?.()}
             >
               挖矿模板库
+            </button>
+          )}
+          {props.onOpenSmeltPromptProfiles && (
+            <button
+              type="button"
+              className="rounded-md border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] text-white/80 hover:bg-white/10"
+              onClick={() => props.onOpenSmeltPromptProfiles?.()}
+            >
+              熔炼 Prompt
             </button>
           )}
           {props.onOpenRawMineArchives && (
@@ -1249,6 +1334,68 @@ export function ResearchJobsPage(props: {
                             })
                           )}
                         </div>
+                        <div className="mt-3 rounded-lg border border-cyan-500/25 bg-cyan-950/20 px-3 py-2">
+                          <div className="text-[10px] font-semibold uppercase tracking-wide text-white/40">熔炼 Prompt</div>
+                          <div className="mt-1 text-[11px] text-cyan-100/90">
+                            当前：
+                            <span className="font-medium text-white">
+                              {smeltProfilesLoading ? '加载中…' : selectedSmeltProfile?.name || '—'}
+                            </span>
+                            {selectedSmeltProfile ? (
+                              <>
+                                <span className="mx-1 text-white/35">·</span>
+                                <span className="font-mono text-white/65">{selectedSmeltProfile.key}</span>
+                                <span className="mx-1 text-white/35">·</span>
+                                v{selectedSmeltProfile.version}
+                                <span className="mx-1 text-white/35">·</span>
+                                {SMELT_ANALYSIS_LAYER_LABELS[selectedSmeltProfile.analysisLayer] ||
+                                  selectedSmeltProfile.analysisLayer}
+                              </>
+                            ) : null}
+                          </div>
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <select
+                              className="min-w-[12rem] flex-1 rounded-md border border-white/15 bg-black/35 px-2 py-1.5 text-[11px] text-white outline-none focus:border-cyan-400/40"
+                              value={smeltProfileKey}
+                              disabled={smeltProfilesLoading || smeltProfiles.length === 0}
+                              onChange={(e) => {
+                                const k = e.target.value
+                                setSmeltProfileKey(k)
+                                if (selectedId && k) {
+                                  try {
+                                    localStorage.setItem(`${SMELT_PROFILE_LS_PREFIX}${selectedId}`, k)
+                                  } catch {
+                                    /* ignore */
+                                  }
+                                }
+                              }}
+                            >
+                              {smeltProfiles.length === 0 ? (
+                                <option value="">暂无已发布配方</option>
+                              ) : (
+                                smeltProfiles.map((p) => (
+                                  <option key={p.key} value={p.key}>
+                                    {p.name} ({p.key})
+                                  </option>
+                                ))
+                              )}
+                            </select>
+                            {props.onOpenSmeltPromptProfiles ? (
+                              <button
+                                type="button"
+                                onClick={() => props.onOpenSmeltPromptProfiles?.()}
+                                className="shrink-0 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-white/75 hover:bg-white/10"
+                              >
+                                管理熔炼 Prompt
+                              </button>
+                            ) : null}
+                          </div>
+                          {!smeltProfilesLoading && smeltProfiles.length === 0 ? (
+                            <p className="mt-1 text-[10px] text-amber-200/90">
+                              没有已发布（published）的熔炼配方。请先到「熔炼 Prompt 管理」发布一条配方。
+                            </p>
+                          ) : null}
+                        </div>
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-400/25 bg-violet-950/25 px-3 py-2">
                           <div className="text-[11px] text-violet-100/85">
                             第 3 步 · 已选 <span className="font-semibold text-violet-50">{remoteCheckedIds.size}</span>{' '}
@@ -1339,20 +1486,29 @@ export function ResearchJobsPage(props: {
                             </div>
                             <button
                               type="button"
-                              disabled={smeltExecBusy}
+                              disabled={smeltExecBusy || !smeltProfileKey || smeltProfiles.length === 0}
                               className={[
                                 'mt-1 w-full rounded-md px-3 py-2 text-xs font-semibold transition',
-                                smeltExecBusy
+                                smeltExecBusy || !smeltProfileKey || smeltProfiles.length === 0
                                   ? 'cursor-not-allowed border border-white/10 bg-white/5 text-white/35'
                                   : 'border border-indigo-400/35 bg-indigo-500/20 text-indigo-100 hover:bg-indigo-500/30',
                               ].join(' ')}
                               onClick={() => {
-                                if (!selected || smeltDraftPanel.kind !== 'ok' || smeltExecBusy) return
+                                if (
+                                  !selected ||
+                                  smeltDraftPanel.kind !== 'ok' ||
+                                  smeltExecBusy ||
+                                  !smeltProfileKey
+                                )
+                                  return
                                 const ids = smeltDraftPanel.data.resolvedFiles.map((f) => f.fileId)
                                 setSmeltExecPanel(null)
                                 setSmeltExecBusy(true)
                                 void (async () => {
-                                  const r = await postSmeltExecutions(selected.id, ids)
+                                  const r = await postSmeltExecutions(selected.id, {
+                                    selectedFileIds: ids,
+                                    smeltPromptProfileKey: smeltProfileKey,
+                                  })
                                   setSmeltExecBusy(false)
                                   if (!r.ok) {
                                     const det =
@@ -1388,6 +1544,27 @@ export function ResearchJobsPage(props: {
                         {smeltExecPanel?.kind === 'ok' ? (
                           <div className="mt-2 space-y-2 rounded-lg border border-indigo-400/30 bg-indigo-950/25 p-3 text-[11px] leading-relaxed text-indigo-100/95">
                             <div className="font-semibold text-indigo-50/95">{smeltExecPanel.data.message}</div>
+                            <div className="rounded-md border border-white/10 bg-black/25 px-2 py-1.5 text-[10px] text-white/75">
+                              <div>
+                                熔炼配方{' '}
+                                <span className="font-medium text-white">{smeltExecPanel.data.smeltPromptProfileName}</span>
+                              </div>
+                              <div className="mt-0.5 font-mono text-white/55">
+                                key={smeltExecPanel.data.smeltPromptProfileKey} · v
+                                {smeltExecPanel.data.smeltPromptProfileVersion} ·{' '}
+                                {SMELT_ANALYSIS_LAYER_LABELS[smeltExecPanel.data.smeltAnalysisLayer] ||
+                                  smeltExecPanel.data.smeltAnalysisLayer}
+                              </div>
+                              {smeltExecPanel.data.smeltPromptProfileSnapshot ? (
+                                <div className="mt-1 text-[9px] text-white/40">
+                                  执行时口径快照已随结果返回（focus{' '}
+                                  {smeltExecPanel.data.smeltPromptProfileSnapshot.focusInstructions?.length ?? 0} 条 ·
+                                  forbidden{' '}
+                                  {smeltExecPanel.data.smeltPromptProfileSnapshot.forbiddenInstructions?.length ?? 0}{' '}
+                                  条）
+                                </div>
+                              ) : null}
+                            </div>
                             <div className="text-white/70">
                               共性 <span className="font-semibold text-white/90">{smeltExecPanel.data.commonPatterns.length}</span>
                               {' · '}

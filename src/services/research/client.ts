@@ -3,6 +3,11 @@ import type {
   RawMineArchiveListItem,
   RawMineArchiveStatus,
 } from '../../domain/models'
+import type {
+  SmeltAnalysisLayer,
+  SmeltPromptProfile,
+  SmeltPromptProfileSnapshot,
+} from '../../domain/smeltPromptProfile'
 
 export type ApiError = { code: string; message: string; details?: unknown }
 
@@ -275,7 +280,7 @@ export async function postSmeltDrafts(
   })
 }
 
-/** POST /api/research/jobs/:jobId/smelt-executions — 最小熔炼草案（Phase 6） */
+/** POST /api/research/jobs/:jobId/smelt-executions — 最小熔炼草案（Phase 6/7） */
 export type SmeltExecutionResult = {
   jobId: string
   selectedCount: number
@@ -285,17 +290,65 @@ export type SmeltExecutionResult = {
   promptGapHints: string[]
   nextMiningQuestions: string[]
   smeltMarkdown: string
+  smeltPromptProfileKey: string
+  smeltPromptProfileName: string
+  smeltPromptProfileVersion: number
+  smeltAnalysisLayer: SmeltAnalysisLayer
+  smeltPromptProfileSnapshot?: SmeltPromptProfileSnapshot
   message: string
 }
 
 export async function postSmeltExecutions(
   jobId: string,
-  selectedFileIds: string[],
+  body: { selectedFileIds: string[]; smeltPromptProfileKey: string },
 ): Promise<ApiResp<SmeltExecutionResult>> {
   return requestJson(`/api/research/jobs/${encodeURIComponent(jobId)}/smelt-executions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ selectedFileIds }),
+    body: JSON.stringify(body),
+  })
+}
+
+export async function listSmeltPromptProfiles(): Promise<ApiResp<{ items: SmeltPromptProfile[] }>> {
+  return requestJson('/api/research/smelt-prompt-profiles')
+}
+
+export async function getSmeltPromptProfile(key: string): Promise<ApiResp<{ profile: SmeltPromptProfile }>> {
+  return requestJson(`/api/research/smelt-prompt-profiles/${encodeURIComponent(key)}`)
+}
+
+export async function createSmeltPromptProfile(
+  body: Omit<SmeltPromptProfile, 'id' | 'origin' | 'createdAt' | 'updatedAt'>,
+): Promise<ApiResp<{ profile: SmeltPromptProfile }>> {
+  return requestJson('/api/research/smelt-prompt-profiles', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function updateSmeltPromptProfile(
+  key: string,
+  body: Partial<Omit<SmeltPromptProfile, 'id' | 'key' | 'origin' | 'createdAt' | 'updatedAt'>>,
+): Promise<ApiResp<{ profile: SmeltPromptProfile }>> {
+  return requestJson(`/api/research/smelt-prompt-profiles/${encodeURIComponent(key)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function deleteSmeltPromptProfile(key: string): Promise<ApiResp<{ key: string }>> {
+  return requestJson(`/api/research/smelt-prompt-profiles/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function duplicateSmeltPromptProfile(
+  key: string,
+): Promise<ApiResp<{ profile: SmeltPromptProfile }>> {
+  return requestJson(`/api/research/smelt-prompt-profiles/${encodeURIComponent(key)}/duplicate`, {
+    method: 'POST',
   })
 }
 

@@ -30,6 +30,7 @@ export type AssetCountKind =
   | 'playground-draft-object'
   | 'external-research'
   | 'mining-presets-api'
+  | 'smelt-prompt-profiles-api'
   | 'raw-mine-archives-api'
 
 export type AssetRegistryEntry = {
@@ -273,6 +274,20 @@ export const ASSET_REGISTRY: AssetRegistryEntry[] = [
     purpose: '定时研究用的挖矿 prompt 真源；合并内置与用户覆盖；非 PromptTemplate',
     closure: '是',
     countKind: 'mining-presets-api',
+  },
+  {
+    id: 'smelt_prompt_profile',
+    name: 'SmeltPromptProfile',
+    category: '熔炼工艺',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: 'server/data/smeltPromptProfiles.json + builtinSmeltPromptProfiles.mjs（内置）',
+    navTarget: 'smeltPromptProfiles',
+    entryLabel: '熔炼 Prompt 管理',
+    purpose:
+      '定义「原矿 → 熔炼草案」的分析工艺：分析层级（analysisLayer）、输出结构（JSON 字段）、聚焦与禁止维度；定时研究仅可选用已发布（published）配方；熔炼结果记录配方 key / name / version / 层级及轻量 snapshot',
+    closure: '是',
+    countKind: 'smelt-prompt-profiles-api',
   },
   {
     id: 'raw_mine_archive',

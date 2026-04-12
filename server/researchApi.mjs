@@ -22,6 +22,14 @@ import {
   updateMiningPreset,
 } from './miningPresetsStore.mjs'
 import {
+  createUserSmeltPromptProfile,
+  deleteSmeltPromptProfile,
+  duplicateSmeltPromptProfile,
+  getMergedSmeltPromptProfile,
+  listMergedSmeltPromptProfiles,
+  updateSmeltPromptProfile,
+} from './smeltPromptProfilesStore.mjs'
+import {
   createRawMineArchive,
   getRawMineArchiveById,
   listRawMineArchivesMeta,
@@ -182,6 +190,75 @@ export function registerResearchRoutes(app) {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'mining_presets_delete_error', msg)
+    }
+  })
+
+  app.get('/api/research/smelt-prompt-profiles', async (_req, res) => {
+    try {
+      const items = await listMergedSmeltPromptProfiles()
+      return ok(res, { items })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'smelt_prompt_profiles_list_error', msg)
+    }
+  })
+
+  app.get('/api/research/smelt-prompt-profiles/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const row = await getMergedSmeltPromptProfile(key)
+      if (!row) return bad(res, 404, 'not_found', '未找到该熔炼 Prompt 配方。')
+      return ok(res, { profile: row })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'smelt_prompt_profiles_get_error', msg)
+    }
+  })
+
+  app.post('/api/research/smelt-prompt-profiles', async (req, res) => {
+    try {
+      const r = await createUserSmeltPromptProfile(req.body || {})
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { profile: r.profile })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'smelt_prompt_profiles_create_error', msg)
+    }
+  })
+
+  app.put('/api/research/smelt-prompt-profiles/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await updateSmeltPromptProfile(key, req.body || {})
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { profile: r.profile })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'smelt_prompt_profiles_update_error', msg)
+    }
+  })
+
+  app.delete('/api/research/smelt-prompt-profiles/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await deleteSmeltPromptProfile(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { key: r.key })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'smelt_prompt_profiles_delete_error', msg)
+    }
+  })
+
+  app.post('/api/research/smelt-prompt-profiles/:key/duplicate', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await duplicateSmeltPromptProfile(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { profile: r.profile })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'smelt_prompt_profiles_duplicate_error', msg)
     }
   })
 
@@ -455,8 +532,8 @@ export function registerResearchRoutes(app) {
   })
 
   /**
-   * 最小熔炼草案执行（Phase 6）：与 smelt-drafts 相同 body，在共享输入包上调用固定协议 + DashScope LLM。
-   * POST body: { selectedFileIds: string[] }
+   * 最小熔炼草案执行（Phase 6/7）：body 含 selectedFileIds + smeltPromptProfileKey；按配方调用 LLM。
+   * POST body: { selectedFileIds: string[], smeltPromptProfileKey: string }
    */
   app.post('/api/research/jobs/:jobId/smelt-executions', async (req, res) => {
     try {
@@ -469,6 +546,18 @@ export function registerResearchRoutes(app) {
         return bad(res, norm.status, norm.code, norm.message)
       }
 
+      const profileKey = String(req.body?.smeltPromptProfileKey || '').trim()
+      if (!profileKey) {
+        return bad(res, 400, 'invalid_body', 'smeltPromptProfileKey 不能为空。')
+      }
+      const profile = await getMergedSmeltPromptProfile(profileKey)
+      if (!profile) {
+        return bad(res, 404, 'unknown_smelt_profile', `未找到熔炼配方：${profileKey}`)
+      }
+      if (profile.status !== 'published') {
+        return bad(res, 400, 'smelt_profile_not_published', '该熔炼配方为草稿，请先发布或换用已发布配方。')
+      }
+
       const built = await buildSmeltInputPackage(adminCfg, jobId, norm.fileIds)
       if (!built.ok) {
         return bad(res, built.status, built.code, built.message, built.details)
@@ -478,9 +567,20 @@ export function registerResearchRoutes(app) {
       const exec = await runMinimalSmeltProtocol({
         jobId: p.jobId,
         combinedContent: p.combinedContent,
+        promptProfile: profile,
       })
       if (!exec.ok) {
         return bad(res, exec.status, exec.code, exec.message, exec.details)
+      }
+
+      const smeltPromptProfileSnapshot = {
+        analysisLayer: profile.analysisLayer,
+        ...(Array.isArray(profile.focusInstructions) && profile.focusInstructions.length > 0
+          ? { focusInstructions: [...profile.focusInstructions] }
+          : {}),
+        ...(Array.isArray(profile.forbiddenInstructions) && profile.forbiddenInstructions.length > 0
+          ? { forbiddenInstructions: [...profile.forbiddenInstructions] }
+          : {}),
       }
 
       return ok(res, {
@@ -492,6 +592,11 @@ export function registerResearchRoutes(app) {
         promptGapHints: exec.data.promptGapHints,
         nextMiningQuestions: exec.data.nextMiningQuestions,
         smeltMarkdown: exec.data.smeltMarkdown,
+        smeltPromptProfileKey: profile.key,
+        smeltPromptProfileName: profile.name,
+        smeltPromptProfileVersion: profile.version,
+        smeltAnalysisLayer: profile.analysisLayer,
+        smeltPromptProfileSnapshot,
         message: '已生成最小熔炼草案',
       })
     } catch (e) {

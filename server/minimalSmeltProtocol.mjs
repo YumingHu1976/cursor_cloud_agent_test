@@ -3,20 +3,29 @@ import { dashScopeChatCompletion, getDashScopeLlmConfig } from './llmDashScope.m
 /** 本阶段单次送入模型的合并正文上限（字符） */
 export const SMELT_MAX_COMBINED_CHARS_FOR_LLM = 120000
 
-const SYSTEM_PROMPT = `你是「原矿熔炼」助手。用户会提供多篇研究报告正文的合并文本（Markdown，可能含 <!-- smelt-file:... --> 标记）。
+function applyUserPromptTemplate(template, { jobId, combinedContent }) {
+  return String(template || '')
+    .replaceAll('{{JOB_ID}}', String(jobId || ''))
+    .replaceAll('{{COMBINED_CONTENT}}', String(combinedContent ?? ''))
+}
 
-你的任务（务必基于原文，勿编造事实）：
-1. 提炼多篇文本中重复出现的主题、用语、结构或结论共性；
-2. 指出若用单一挖矿 prompt 去覆盖这类题时，可能遗漏的角度（仅作缺口提示，不要做正式 Prompt 改写）；
-3. 列出下一轮值得向数据源继续追问的具体问题。
-
-你必须只输出一个 JSON 对象，不要输出任何 JSON 之外的文字（不要 markdown 代码围栏）。JSON 键名与类型必须完全一致：
-{"smeltMarkdown":"string","commonPatterns":["string"],"promptGapHints":["string"],"nextMiningQuestions":["string"]}
-
-要求：
-- smeltMarkdown：一段给人看的 Markdown 摘要（可用 ## 小标题），简要总结本次熔炼；
-- 三个数组各 3～8 条为宜，每条一句、简短；
-- 不确定的内容放进 promptGapHints，不要写进 smeltMarkdown 当作确定事实。`
+/**
+ * @param {object} profile SmeltPromptProfile（含 systemPrompt / userPromptTemplate / analysisLayer 等）
+ */
+function buildEffectiveSystemPrompt(profile) {
+  const layer = String(profile?.analysisLayer || '').trim() || 'content_only'
+  let s = String(profile?.systemPrompt || '').trim()
+  s = `【本次分析层级（analysisLayer）】${layer}\n\n${s}`
+  const foc = Array.isArray(profile?.focusInstructions) ? profile.focusInstructions.map((x) => String(x).trim()).filter(Boolean) : []
+  const forb = Array.isArray(profile?.forbiddenInstructions)
+    ? profile.forbiddenInstructions.map((x) => String(x).trim()).filter(Boolean)
+    : []
+  if (foc.length) s += '\n\n【聚焦指令】\n' + foc.map((x) => `- ${x}`).join('\n')
+  if (forb.length) s += '\n\n【严禁】\n' + forb.map((x) => `- ${x}`).join('\n')
+  s +=
+    '\n\n【输出约束】仅输出一个 JSON 对象；键名严格为 smeltMarkdown、commonPatterns、promptGapHints、nextMiningQuestions；不要使用 markdown 代码围栏。'
+  return s
+}
 
 function normalizeStringArray(v) {
   if (!Array.isArray(v)) return []
@@ -94,12 +103,21 @@ export function parseMinimalSmeltModelJson(rawText) {
 }
 
 /**
- * Phase 6：固定最小熔炼协议（单次 LLM + JSON 解析）。
+ * Phase 6/7：熔炼协议（单次 LLM + JSON 解析），system/user 来自 SmeltPromptProfile。
  *
- * @param {{ jobId: string, combinedContent: string }} input
+ * @param {{ jobId: string, combinedContent: string, promptProfile: object }} input
  */
 export async function runMinimalSmeltProtocol(input) {
-  const { jobId, combinedContent } = input
+  const { jobId, combinedContent, promptProfile } = input
+  if (!promptProfile || typeof promptProfile.systemPrompt !== 'string' || typeof promptProfile.userPromptTemplate !== 'string') {
+    return {
+      ok: false,
+      status: 500,
+      code: 'missing_smelt_prompt_profile',
+      message: '缺少熔炼 Prompt 配方（promptProfile）。',
+      details: { step: 'smelt_prompt_profile' },
+    }
+  }
   const body = String(combinedContent ?? '')
   if (body.length > SMELT_MAX_COMBINED_CHARS_FOR_LLM) {
     return {
@@ -122,13 +140,8 @@ export async function runMinimalSmeltProtocol(input) {
     }
   }
 
-  const userContent = `jobId: ${jobId}
-
-以下是合并后的原矿正文（含文件标记）。请严格按系统说明只输出 JSON：
-
----
-${body}
----`
+  const userContent = applyUserPromptTemplate(promptProfile.userPromptTemplate, { jobId, combinedContent: body })
+  const systemContent = buildEffectiveSystemPrompt(promptProfile)
 
   let llmOut
   try {
@@ -136,7 +149,7 @@ ${body}
       { apiKey: cfg.apiKey, baseURL: cfg.baseURL, model: cfg.model },
       {
         messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'system', content: systemContent },
           { role: 'user', content: userContent },
         ],
         temperature: 0.2,

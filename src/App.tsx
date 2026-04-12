@@ -12,6 +12,7 @@ import { PromptArchiveDetailPage } from './pages/PromptArchiveDetailPage'
 import { DimensionRefinementPage } from './pages/DimensionRefinementPage'
 import { MiningTasksPage } from './pages/MiningTasksPage'
 import { MiningPresetsPage } from './pages/MiningPresetsPage'
+import { SmeltPromptProfilesPage } from './pages/SmeltPromptProfilesPage'
 import {
   isRawMineArchivesPath,
   parseRawMineArchiveIdFromPathname,
@@ -108,6 +109,11 @@ export default function App() {
             id: 'miningPresets',
             label: '挖矿模板库',
             description: 'MiningPreset：定时研究用挖矿 prompt 真源（服务端 JSON + 内置）',
+          },
+          {
+            id: 'smeltPromptProfiles',
+            label: '熔炼 Prompt',
+            description: 'SmeltPromptProfile：原矿 → 熔炼草案的配方与 analysisLayer 口径',
           },
           {
             id: 'rawMineArchives',
@@ -278,6 +284,12 @@ export default function App() {
             onOpenResearch={() => setActive('research')}
           />
         )}
+        {active === 'smeltPromptProfiles' && (
+          <SmeltPromptProfilesPage
+            onBackToForge={() => setActive('forge')}
+            onOpenResearch={() => setActive('research')}
+          />
+        )}
         {active === 'mining' && (
           <MiningTasksPage
             onBackToForge={() => setActive('forge')}
@@ -301,6 +313,7 @@ export default function App() {
             onBackToForge={() => setActive('forge')}
             onOpenAssets={() => setActive('assets')}
             onOpenMiningPresets={() => setActive('miningPresets')}
+            onOpenSmeltPromptProfiles={() => setActive('smeltPromptProfiles')}
             onOpenDimensionRefinement={() => setActive('dimensionRefinement')}
             onOpenResearchTopicCandidates={() => setActive('researchTopicCandidates')}
             onOpenRawMineArchives={() => goNav('rawMineArchives')}
