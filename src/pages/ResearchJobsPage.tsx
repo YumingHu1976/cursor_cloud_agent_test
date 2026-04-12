@@ -882,6 +882,27 @@ export function ResearchJobsPage(props: {
   const [scheduleValue, setScheduleValue] = useState('')
   const [timezone, setTimezone] = useState('Asia/Shanghai')
 
+  /** 与任务详情卡「执行频率」同口径：复用 getResearchJobScheduleDisplay */
+  const newJobScheduleDisplay = useMemo(
+    () =>
+      getResearchJobScheduleDisplay({
+        scheduleType,
+        scheduleValue,
+        timezone,
+      }),
+    [scheduleType, scheduleValue, timezone],
+  )
+
+  const scheduleValueFieldLabel =
+    scheduleType === 'cron' ? 'Cron 表达式' : scheduleType === 'every' ? '执行间隔' : '执行时间'
+
+  const scheduleTypeHelp =
+    scheduleType === 'cron'
+      ? '适合每天固定时刻或较复杂的周期规则。例如 0 8 * * * 表示每天 08:00（结合下方时区理解）。'
+      : scheduleType === 'every'
+        ? '适合按固定间隔重复执行。填写数字 + 单位，例如 1m、30m、1h。'
+        : '适合只触发一次的任务。请填写带时区偏移的完整时间，例如 2026-04-10T10:00:00+08:00。'
+
   const selectedPreset = useMemo(
     () => presetMetas.find((x) => x.key === selectedPresetKey) || null,
     [presetMetas, selectedPresetKey],
@@ -1645,35 +1666,53 @@ export function ResearchJobsPage(props: {
                 />
               </label>
               <label className="space-y-1">
+                <div className="text-xs text-white/60">执行方式</div>
+                <select
+                  className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-white/20"
+                  value={scheduleType}
+                  onChange={(e) => setScheduleType(e.target.value as 'cron' | 'every' | 'at')}
+                >
+                  <option value="cron">固定时间 / Cron</option>
+                  <option value="every">固定间隔</option>
+                  <option value="at">一次性定点</option>
+                </select>
+                <p className="text-[11px] leading-relaxed text-white/45">{scheduleTypeHelp}</p>
+              </label>
+              <label className="space-y-1 sm:col-span-2">
+                <div className="text-xs text-white/60">{scheduleValueFieldLabel}</div>
+                <input
+                  className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-white/20"
+                  value={scheduleValue}
+                  onChange={(e) => setScheduleValue(e.target.value)}
+                  placeholder={
+                    scheduleType === 'cron'
+                      ? '例：0 8 * * *'
+                      : scheduleType === 'every'
+                        ? '例：30m、1h'
+                        : '例：2026-04-10T10:00:00+08:00'
+                  }
+                />
+              </label>
+              <label className="space-y-1 sm:col-span-2">
                 <div className="text-xs text-white/60">时区</div>
                 <input
                   className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-white/20"
                   value={timezone}
                   onChange={(e) => setTimezone(e.target.value)}
                 />
+                <p className="text-[11px] leading-relaxed text-white/45">
+                  与 Cron「每天 HH:MM」及 at 时间展示一致；一般填 Asia/Shanghai。
+                </p>
               </label>
-              <label className="space-y-1">
-                <div className="text-xs text-white/60">scheduleType</div>
-                <select
-                  className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-white/20"
-                  value={scheduleType}
-                  onChange={(e) => setScheduleType(e.target.value as 'cron' | 'every' | 'at')}
-                >
-                  <option value="cron">cron</option>
-                  <option value="every">every</option>
-                  <option value="at">at</option>
-                </select>
-              </label>
-              <label className="space-y-1">
-                <div className="text-xs text-white/60">
-                  scheduleValue（cron 例：0 * * * *；every 例：1h；at 例：2026-04-10T10:00:00+08:00）
+              <div className="rounded-lg border border-white/10 bg-black/25 p-3 sm:col-span-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-white/45">
+                  当前调度预览
                 </div>
-                <input
-                  className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-white/20"
-                  value={scheduleValue}
-                  onChange={(e) => setScheduleValue(e.target.value)}
-                />
-              </label>
+                <p className="mt-2 text-sm font-medium leading-snug text-white/90">
+                  {newJobScheduleDisplay.primary}
+                </p>
+                <p className="mt-1 text-[11px] leading-relaxed text-white/45">{newJobScheduleDisplay.secondary}</p>
+              </div>
             </div>
             <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
               <button
