@@ -3,10 +3,22 @@ export type SmeltAnalysisLayer = 'content_only' | 'technical_only' | 'cross_doma
 
 export type SmeltPromptProfileStatus = 'draft' | 'published'
 
+/** 熔炼结果中「下一轮挖矿 prompt」候选改进（非正式发布） */
+export type MiningPromptMutation = {
+  dimensionsToAdd: string[]
+  anglesToStrengthen: string[]
+  questionsToRemove: string[]
+  retrievalHints: string[]
+  candidatePromptMarkdown: string
+}
+
 export type SmeltPromptOutputSchema = {
   commonPatterns: 'string[]'
   promptGapHints: 'string[]'
   nextMiningQuestions: 'string[]'
+  /** Phase B：与协议扩展对齐的文档化字段 */
+  dimensionCoverageGaps?: 'string[]'
+  miningPromptMutations?: 'object'
 }
 
 /** 单次熔炼执行时写入结果的轻量口径快照（便于复盘） */
@@ -41,6 +53,8 @@ export const SMELT_DEFAULT_OUTPUT_SCHEMA: SmeltPromptOutputSchema = {
   commonPatterns: 'string[]',
   promptGapHints: 'string[]',
   nextMiningQuestions: 'string[]',
+  dimensionCoverageGaps: 'string[]',
+  miningPromptMutations: 'object',
 }
 
 export const SMELT_ANALYSIS_LAYER_LABELS: Record<SmeltAnalysisLayer, string> = {

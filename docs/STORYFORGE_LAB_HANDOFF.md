@@ -2,6 +2,8 @@
 
 面向后续接手/继续开发：短、准、与当前代码一致。
 
+**相关文档（研究侧自进化闭环 — 系统说明与操作对账）**：`docs/story-forge-evolution-workflow.md`（与本文互补：本文偏锻造台/升格；该文偏 **CorpusSource / 熔炼 / 反推 / 候选 / benchmark / MiningPreset 草案**）。
+
 ## 1. 正式主链路（本地）
 
 1. **Prompt 档案** → 单维提炼（`DimensionRefinement`）→ 可选生成 **规则/模板候选**（`RuleCandidateDraft` / `TemplateCandidateDraft`）。

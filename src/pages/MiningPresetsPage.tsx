@@ -3,8 +3,10 @@ import { LibraryContextSummary } from '../components/LibraryContextSummary'
 import {
   createMiningPreset,
   deleteMiningPreset,
+  listCorpusSources,
   listMiningPresets,
   updateMiningPreset,
+  type CorpusSource,
   type MiningPreset,
 } from '../services/research/client'
 
@@ -21,6 +23,7 @@ function emptyForm(): Omit<MiningPreset, 'origin' | 'createdAt' | 'updatedAt'> {
     defaultCron: '0 * * * *',
     defaultTimezone: 'Asia/Shanghai',
     enabled: true,
+    defaultCorpusSourceKey: '',
   }
 }
 
@@ -33,12 +36,14 @@ function presetToForm(p: MiningPreset): Omit<MiningPreset, 'origin' | 'createdAt
     defaultCron: p.defaultCron,
     defaultTimezone: p.defaultTimezone,
     enabled: p.enabled !== false,
+    defaultCorpusSourceKey: p.defaultCorpusSourceKey?.trim() || '',
   }
 }
 
 export function MiningPresetsPage(props: {
   onBackToForge: () => void
   onOpenResearch?: () => void
+  onOpenCorpusSources?: () => void
 }) {
   const [items, setItems] = useState<MiningPreset[]>([])
   const [loading, setLoading] = useState(true)
@@ -49,6 +54,7 @@ export function MiningPresetsPage(props: {
   const [form, setForm] = useState(emptyForm())
   const [dirty, setDirty] = useState(false)
   const guardCreateRef = useRef(false)
+  const [corpusPublished, setCorpusPublished] = useState<CorpusSource[]>([])
 
   const selected = useMemo(() => items.find((x) => x.key === selectedKey) || null, [items, selectedKey])
 
@@ -81,6 +87,22 @@ export function MiningPresetsPage(props: {
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const r = await listCorpusSources()
+      if (cancelled) return
+      if (!r.ok) {
+        setCorpusPublished([])
+        return
+      }
+      setCorpusPublished((r.data.items || []).filter((x) => x.status === 'published'))
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     if (mode === 'create' || dirty) return
@@ -144,6 +166,9 @@ export function MiningPresetsPage(props: {
         defaultCron: form.defaultCron.trim(),
         defaultTimezone: form.defaultTimezone.trim(),
         enabled: form.enabled,
+        ...(String(form.defaultCorpusSourceKey ?? '').trim()
+          ? { defaultCorpusSourceKey: String(form.defaultCorpusSourceKey ?? '').trim() }
+          : {}),
       })
       if (!r.ok) {
         setErr(`保存失败：${r.error.code}: ${r.error.message}`)
@@ -164,6 +189,7 @@ export function MiningPresetsPage(props: {
       defaultCron: form.defaultCron.trim(),
       defaultTimezone: form.defaultTimezone.trim(),
       enabled: form.enabled,
+      defaultCorpusSourceKey: String(form.defaultCorpusSourceKey ?? '').trim(),
     })
     if (!r.ok) {
       setErr(`保存失败：${r.error.code}: ${r.error.message}`)
@@ -245,6 +271,15 @@ export function MiningPresetsPage(props: {
               前往定时研究
             </button>
           )}
+          {props.onOpenCorpusSources && (
+            <button
+              type="button"
+              onClick={() => props.onOpenCorpusSources?.()}
+              className="rounded-lg border border-teal-500/25 bg-teal-500/10 px-3 py-2 text-sm text-teal-100 hover:bg-teal-500/15"
+            >
+              语料来源
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void load()}
@@ -299,8 +334,21 @@ export function MiningPresetsPage(props: {
                       <div className="truncate text-sm font-semibold">{p.name || p.key}</div>
                       <div className="mt-0.5 truncate font-mono text-[11px] text-white/50">{p.key}</div>
                       <div className="mt-1 line-clamp-2 text-[11px] text-white/45">{p.description || '—'}</div>
+                      {p.defaultCorpusSourceKey ? (
+                        <div className="mt-1 truncate font-mono text-[10px] text-teal-200/75" title={p.defaultCorpusSourceKey}>
+                          默认语料：{p.defaultCorpusSourceKey}
+                        </div>
+                      ) : null}
                     </div>
                     <div className="shrink-0 text-right text-[10px] text-white/45">
+                      {p.sourceMiningPromptCandidateKey ? (
+                        <div
+                          className="mb-1 rounded border border-violet-500/35 bg-violet-950/30 px-1.5 py-0.5 text-[9px] text-violet-100/90"
+                          title={`来源候选：${p.sourceMiningPromptCandidateKey}`}
+                        >
+                          由候选回流
+                        </div>
+                      ) : null}
                       <div>{p.origin === 'builtin' ? '内置' : '自建'}</div>
                       <div className={p.enabled === false ? 'text-amber-200/90' : 'text-emerald-200/80'}>
                         {p.enabled === false ? '停用' : '启用'}
@@ -426,6 +474,31 @@ export function MiningPresetsPage(props: {
                 }}
               />
               <span className="text-sm text-white/80">enabled（停用后定时研究下拉里不显示）</span>
+            </label>
+            <label className="space-y-1 sm:col-span-2">
+              <div className="text-xs text-white/60">
+                默认语料来源（可选，须为已发布 CorpusSource；留空则不在定时研究自动预选）
+              </div>
+              <select
+                className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-white/20"
+                value={form.defaultCorpusSourceKey}
+                onChange={(e) => {
+                  setForm((f) => ({ ...f, defaultCorpusSourceKey: e.target.value }))
+                  setDirty(true)
+                }}
+              >
+                <option value="">（不绑定）</option>
+                {corpusPublished.map((c) => (
+                  <option key={c.key} value={c.key}>
+                    {c.name} ({c.key})
+                  </option>
+                ))}
+              </select>
+              {corpusPublished.length === 0 ? (
+                <p className="text-[10px] text-amber-200/80">
+                  当前没有已发布的语料来源；请先到「语料来源」页创建并发布一条 CorpusSource。
+                </p>
+              ) : null}
             </label>
             <label className="space-y-1 sm:col-span-2">
               <div className="text-xs text-white/60">prompt（大段文本）</div>

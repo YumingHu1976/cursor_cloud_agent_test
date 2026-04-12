@@ -1,0 +1,59 @@
+/** 反推工艺面向的任务域；本轮固定 content_analysis */
+export type RefinementTargetDomain = 'content_analysis'
+
+export type MiningPromptRefinementProfileStatus = 'draft' | 'published'
+
+/** 反推执行 JSON 输出形态（与协议一致） */
+export type MiningPromptRefinementOutputSchema = {
+  refinementMarkdown: 'string'
+  candidateMiningPromptMarkdown: 'string'
+  dimensionsToAdd: 'string[]'
+  anglesToStrengthen: 'string[]'
+  questionsToRemove: 'string[]'
+  retrievalHints: 'string[]'
+}
+
+/** 挖矿 Prompt 反推工艺资产（非 MiningPreset，不自动发布） */
+export type MiningPromptRefinementProfile = {
+  id: string
+  key: string
+  name: string
+  description?: string
+  targetDomain: RefinementTargetDomain
+  systemPrompt: string
+  userPromptTemplate: string
+  outputFormat: 'json'
+  outputSchema: MiningPromptRefinementOutputSchema
+  status: MiningPromptRefinementProfileStatus
+  version: number
+  createdAt: string
+  updatedAt: string
+  origin: 'builtin' | 'user'
+}
+
+export const MINING_REFINEMENT_DEFAULT_OUTPUT_SCHEMA: MiningPromptRefinementOutputSchema = {
+  refinementMarkdown: 'string',
+  candidateMiningPromptMarkdown: 'string',
+  dimensionsToAdd: 'string[]',
+  anglesToStrengthen: 'string[]',
+  questionsToRemove: 'string[]',
+  retrievalHints: 'string[]',
+}
+
+/** POST /api/research/mining-prompt-refinements 响应 */
+export type MiningPromptRefinementResult = {
+  refinementMarkdown: string
+  candidateMiningPromptMarkdown: string
+  dimensionsToAdd: string[]
+  anglesToStrengthen: string[]
+  questionsToRemove: string[]
+  retrievalHints: string[]
+  refinementProfileKey: string
+  refinementProfileName: string
+  refinementProfileVersion: number
+  sourceSmeltPromptProfileKey?: string
+  sourceSmeltPromptProfileVersion?: number
+  sourceContentDimensionSchemaKey?: string
+  sourceContentDimensionSchemaVersion?: number
+  message: string
+}

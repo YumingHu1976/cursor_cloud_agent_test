@@ -67,6 +67,11 @@ export function formatCountForEntry(entry: AssetRegistryEntry): CountDisplay {
       return '—'
     case 'mining-presets-api':
     case 'smelt-prompt-profiles-api':
+    case 'content-dimension-schemas-api':
+    case 'mining-prompt-refinement-profiles-api':
+    case 'mining-prompt-candidates-api':
+    case 'evaluation-benchmark-sets-api':
+    case 'corpus-sources-api':
     case 'raw-mine-archives-api':
       return '—'
     default:

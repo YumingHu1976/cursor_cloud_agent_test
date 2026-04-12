@@ -274,7 +274,8 @@ export function SmeltPromptProfilesPage(props: {
         <div>
           <div className="text-lg font-semibold">熔炼 Prompt 管理</div>
           <div className="mt-1 text-sm text-white/60">
-            管理熔炼口径（analysisLayer）、system / user 模板；仅已发布（published）可在定时研究页用于生成草案。
+            管理熔炼口径（analysisLayer）、system / user 模板；仅已发布（published）可在定时研究页用于生成草案。熔炼 JSON 在原有四键之外，可含
+            dimensionCoverageGaps、miningPromptMutations（由协议与内置内容分析配方引导，勿在此页手编 JSON）。
           </div>
         </div>
         <div className="flex flex-wrap gap-2">

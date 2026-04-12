@@ -12,6 +12,7 @@ import {
   updateJob,
 } from './openclawAdminClient.mjs'
 import {
+  createMiningPresetDraftFromPublishedCandidate,
   createUserMiningPreset,
   deleteOrResetMiningPreset,
   getMergedMiningPreset,
@@ -30,13 +31,65 @@ import {
   updateSmeltPromptProfile,
 } from './smeltPromptProfilesStore.mjs'
 import {
+  createUserContentDimensionSchema,
+  deleteContentDimensionSchema,
+  duplicateContentDimensionSchema,
+  getMergedContentDimensionSchema,
+  listMergedContentDimensionSchemas,
+  updateContentDimensionSchema,
+} from './contentDimensionSchemasStore.mjs'
+import {
+  createUserMiningPromptRefinementProfile,
+  deleteMiningPromptRefinementProfile,
+  duplicateMiningPromptRefinementProfile,
+  getMergedMiningPromptRefinementProfile,
+  listMergedMiningPromptRefinementProfiles,
+  updateMiningPromptRefinementProfile,
+} from './miningPromptRefinementProfilesStore.mjs'
+import {
   createRawMineArchive,
   getRawMineArchiveById,
   listRawMineArchivesMeta,
   updateRawMineArchive,
 } from './rawMineArchivesStore.mjs'
+import {
+  createUserEvaluationBenchmarkSet,
+  deleteEvaluationBenchmarkSet,
+  duplicateEvaluationBenchmarkSet,
+  getMergedEvaluationBenchmarkSet,
+  listMergedEvaluationBenchmarkSets,
+  updateEvaluationBenchmarkSet,
+} from './evaluationBenchmarkSetsStore.mjs'
+import {
+  archiveMiningPromptCandidate,
+  createMiningPromptCandidate,
+  deleteMiningPromptCandidate,
+  duplicateMiningPromptCandidate,
+  getMiningPromptCandidate,
+  listMiningPromptCandidates,
+  markMiningPromptCandidateAsCandidate,
+  patchMiningPromptCandidateBenchmarkFields,
+  publishMiningPromptCandidate,
+  updateMiningPromptCandidate,
+} from './miningPromptCandidatesStore.mjs'
+import {
+  appendMiningPromptBenchmarkRun,
+  getMiningPromptBenchmarkRun,
+  listMiningPromptBenchmarkRuns,
+} from './miningPromptBenchmarkRunsStore.mjs'
+import { executeMiningPromptBenchmark } from './miningPromptBenchmarkProtocol.mjs'
 import { runMinimalSmeltProtocol } from './minimalSmeltProtocol.mjs'
+import { runMiningPromptRefinementProtocol } from './miningPromptRefinementProtocol.mjs'
 import { buildSmeltInputPackage } from './smeltInputPackage.mjs'
+import {
+  createCorpusSource,
+  deleteCorpusSource,
+  duplicateCorpusSource,
+  getCorpusSource,
+  listCorpusSources,
+  updateCorpusSource,
+} from './corpusSourcesStore.mjs'
+import { queryCorpusSource, readCorpusFilesForSmelt } from './corpusSourceQuery.mjs'
 
 function ok(res, data) {
   return res.json({ ok: true, data })
@@ -61,51 +114,137 @@ function normalizeScheduleType(x) {
 const SMELT_DRAFT_MAX_FILES = 20
 
 /**
- * 最小熔矿入口：校验 selectedFileIds（非空数组、每项非空字符串、trim、去重、数量上限）。
- * @returns {{ ok: true, fileIds: string[] } | { ok: false, status: number, code: string, message: string }}
+ * 远端原矿 + 语料文件联合条数上限（smelt-drafts / smelt-executions 共用）。
+ * @returns {{ ok: true } | { ok: false, status: number, code: string, message: string, details?: object }}
  */
-function normalizeSmeltDraftFileIds(body) {
-  const raw = body && typeof body === 'object' ? body.selectedFileIds : undefined
-  if (!Array.isArray(raw)) {
-    return { ok: false, status: 400, code: 'invalid_body', message: 'selectedFileIds 须为非空数组。' }
-  }
-  const out = []
-  const seen = new Set()
-  for (let i = 0; i < raw.length; i++) {
-    const x = raw[i]
-    if (typeof x !== 'string') {
-      return {
-        ok: false,
-        status: 400,
-        code: 'invalid_body',
-        message: `selectedFileIds[${i}] 须为字符串。`,
-      }
+function assertSmeltCombinedSelectionLimit(remoteCount, corpusCount) {
+  const sum = Number(remoteCount) + Number(corpusCount)
+  if (sum > SMELT_DRAFT_MAX_FILES) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'smelt_input_combined_limit_exceeded',
+      message: `远端原矿与语料文件合计最多 ${SMELT_DRAFT_MAX_FILES} 条，当前为 ${sum} 条。`,
+      details: {
+        remoteCount: Number(remoteCount) || 0,
+        corpusCount: Number(corpusCount) || 0,
+        max: SMELT_DRAFT_MAX_FILES,
+      },
     }
-    const t = x.trim()
-    if (!t) {
-      return {
-        ok: false,
-        status: 400,
-        code: 'invalid_body',
-        message: `selectedFileIds[${i}] 不能为空或仅空白。`,
+  }
+  return { ok: true }
+}
+
+/**
+ * 熔矿输入：远端 selectedFileIds + 可选语料 selectedCorpus。
+ * @returns {{ ok: true, fileIds: string[], corpusSourceKey: string, corpusRelativePaths: string[] } | { ok: false, status: number, code: string, message: string }}
+ */
+function normalizeSmeltDraftInputs(body) {
+  const b = body && typeof body === 'object' ? body : {}
+  const rawIds = b.selectedFileIds
+  const fileOut = []
+  if (rawIds === undefined) {
+    /* 允许缺省，视为仅语料 */
+  } else if (!Array.isArray(rawIds)) {
+    return { ok: false, status: 400, code: 'invalid_body', message: 'selectedFileIds 须为数组（可为空）。' }
+  } else {
+    const seen = new Set()
+    for (let i = 0; i < rawIds.length; i++) {
+      const x = rawIds[i]
+      if (typeof x !== 'string') {
+        return {
+          ok: false,
+          status: 400,
+          code: 'invalid_body',
+          message: `selectedFileIds[${i}] 须为字符串。`,
+        }
       }
+      const t = x.trim()
+      if (!t) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'invalid_body',
+          message: `selectedFileIds[${i}] 不能为空或仅空白。`,
+        }
+      }
+      if (seen.has(t)) continue
+      seen.add(t)
+      fileOut.push(t)
     }
-    if (seen.has(t)) continue
-    seen.add(t)
-    out.push(t)
   }
-  if (out.length === 0) {
-    return { ok: false, status: 400, code: 'invalid_body', message: '至少提供一个有效的文件 id。' }
+
+  const corp = b.selectedCorpus && typeof b.selectedCorpus === 'object' ? b.selectedCorpus : null
+  const corpusSourceKey = corp ? String(corp.corpusSourceKey || '').trim() : ''
+  const corpusPaths = []
+  if (corp) {
+    const rp = corp.relativePaths
+    if (!Array.isArray(rp)) {
+      return { ok: false, status: 400, code: 'invalid_body', message: 'selectedCorpus.relativePaths 须为数组。' }
+    }
+    const pseen = new Set()
+    for (let i = 0; i < rp.length; i++) {
+      const x = rp[i]
+      if (typeof x !== 'string') {
+        return {
+          ok: false,
+          status: 400,
+          code: 'invalid_body',
+          message: `selectedCorpus.relativePaths[${i}] 须为字符串。`,
+        }
+      }
+      const t = x.trim().replace(/\\/g, '/')
+      if (!t || t.includes('..')) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'invalid_body',
+          message: `selectedCorpus.relativePaths[${i}] 非法路径。`,
+        }
+      }
+      if (pseen.has(t)) continue
+      pseen.add(t)
+      corpusPaths.push(t)
+    }
   }
-  if (out.length > SMELT_DRAFT_MAX_FILES) {
+
+  if (fileOut.length === 0 && corpusPaths.length === 0) {
     return {
       ok: false,
       status: 400,
       code: 'invalid_body',
-      message: `selectedFileIds 去重后数量不能超过 ${SMELT_DRAFT_MAX_FILES}。`,
+      message: '请至少选择远端原矿文件，或选择语料来源下的文件。',
     }
   }
-  return { ok: true, fileIds: out }
+  if (corpusPaths.length > 0 && !corpusSourceKey) {
+    return { ok: false, status: 400, code: 'invalid_body', message: '选择语料文件时须提供 selectedCorpus.corpusSourceKey。' }
+  }
+  const lim = assertSmeltCombinedSelectionLimit(fileOut.length, corpusPaths.length)
+  if (!lim.ok) {
+    return {
+      ok: false,
+      status: lim.status,
+      code: lim.code,
+      message: lim.message,
+      ...(lim.details ? { details: lim.details } : {}),
+    }
+  }
+  return { ok: true, fileIds: fileOut, corpusSourceKey, corpusRelativePaths: corpusPaths }
+}
+
+/** 读取语料正文；成功时附带 sourceName 供结果回溯。 */
+async function buildCorpusPartForSmelt(corpusSourceKey, relativePaths) {
+  const src = await getCorpusSource(corpusSourceKey)
+  if (!src) {
+    return { ok: false, status: 404, code: 'unknown_corpus_source', message: `未找到语料来源：${corpusSourceKey}` }
+  }
+  if (src.status !== 'published') {
+    return { ok: false, status: 400, code: 'corpus_source_not_published', message: '仅已发布的语料来源可用于熔炼输入。' }
+  }
+  const read = await readCorpusFilesForSmelt(src, relativePaths)
+  if (!read.ok) return read
+  const sourceName = String(src.name || '').trim() || undefined
+  return { ok: true, sourceKey: read.sourceKey, files: read.files, sourceName }
 }
 
 /**
@@ -259,6 +398,476 @@ export function registerResearchRoutes(app) {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'smelt_prompt_profiles_duplicate_error', msg)
+    }
+  })
+
+  app.get('/api/research/content-dimension-schemas', async (_req, res) => {
+    try {
+      const items = await listMergedContentDimensionSchemas()
+      return ok(res, { items })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'content_dimension_schemas_list_error', msg)
+    }
+  })
+
+  app.get('/api/research/content-dimension-schemas/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const row = await getMergedContentDimensionSchema(key)
+      if (!row) return bad(res, 404, 'not_found', '未找到该内容维度 schema。')
+      return ok(res, { schema: row })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'content_dimension_schemas_get_error', msg)
+    }
+  })
+
+  app.post('/api/research/content-dimension-schemas', async (req, res) => {
+    try {
+      const r = await createUserContentDimensionSchema(req.body || {})
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { schema: r.schema })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'content_dimension_schemas_create_error', msg)
+    }
+  })
+
+  app.put('/api/research/content-dimension-schemas/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await updateContentDimensionSchema(key, req.body || {})
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { schema: r.schema })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'content_dimension_schemas_update_error', msg)
+    }
+  })
+
+  app.delete('/api/research/content-dimension-schemas/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await deleteContentDimensionSchema(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { key: r.key })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'content_dimension_schemas_delete_error', msg)
+    }
+  })
+
+  app.post('/api/research/content-dimension-schemas/:key/duplicate', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await duplicateContentDimensionSchema(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { schema: r.schema })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'content_dimension_schemas_duplicate_error', msg)
+    }
+  })
+
+  app.get('/api/research/mining-prompt-refinement-profiles', async (_req, res) => {
+    try {
+      const items = await listMergedMiningPromptRefinementProfiles()
+      return ok(res, { items })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_refinement_profiles_list_error', msg)
+    }
+  })
+
+  app.get('/api/research/mining-prompt-refinement-profiles/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const row = await getMergedMiningPromptRefinementProfile(key)
+      if (!row) return bad(res, 404, 'not_found', '未找到该挖矿 Prompt 反推工艺。')
+      return ok(res, { profile: row })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_refinement_profiles_get_error', msg)
+    }
+  })
+
+  app.post('/api/research/mining-prompt-refinement-profiles', async (req, res) => {
+    try {
+      const r = await createUserMiningPromptRefinementProfile(req.body || {})
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { profile: r.profile })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_refinement_profiles_create_error', msg)
+    }
+  })
+
+  app.put('/api/research/mining-prompt-refinement-profiles/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await updateMiningPromptRefinementProfile(key, req.body || {})
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { profile: r.profile })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_refinement_profiles_update_error', msg)
+    }
+  })
+
+  app.delete('/api/research/mining-prompt-refinement-profiles/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await deleteMiningPromptRefinementProfile(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { key: r.key })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_refinement_profiles_delete_error', msg)
+    }
+  })
+
+  app.post('/api/research/mining-prompt-refinement-profiles/:key/duplicate', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await duplicateMiningPromptRefinementProfile(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { profile: r.profile })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_refinement_profiles_duplicate_error', msg)
+    }
+  })
+
+  /**
+   * 熔炼结果 → 候选挖矿 Prompt 反推（显式一步，不写回 MiningPreset）。
+   * POST body: { refinementProfileKey: string, smeltExecution: object, jobId?: string }
+   */
+  app.post('/api/research/mining-prompt-refinements', async (req, res) => {
+    try {
+      const refinementProfileKey = String(req.body?.refinementProfileKey || '').trim()
+      if (!refinementProfileKey) {
+        return bad(res, 400, 'invalid_body', 'refinementProfileKey 不能为空。')
+      }
+      const smeltExecution = req.body?.smeltExecution
+      if (!smeltExecution || typeof smeltExecution !== 'object' || Array.isArray(smeltExecution)) {
+        return bad(res, 400, 'invalid_body', 'smeltExecution 须为对象（一次 smelt 执行结果）。')
+      }
+
+      const profile = await getMergedMiningPromptRefinementProfile(refinementProfileKey)
+      if (!profile) {
+        return bad(res, 404, 'unknown_refinement_profile', `未找到反推工艺：${refinementProfileKey}`)
+      }
+      if (profile.status !== 'published') {
+        return bad(res, 400, 'refinement_profile_not_published', '该反推工艺为草稿，请先发布或换用已发布工艺。')
+      }
+
+      const jobId = String(req.body?.jobId || '').trim()
+      const exec = await runMiningPromptRefinementProtocol({
+        profile,
+        smeltExecution,
+        jobId: jobId || undefined,
+      })
+      if (!exec.ok) {
+        return bad(res, exec.status, exec.code, exec.message, exec.details)
+      }
+
+      const se = smeltExecution
+      const srcSmeltKey = typeof se.smeltPromptProfileKey === 'string' ? se.smeltPromptProfileKey.trim() : undefined
+      const srcSmeltVer =
+        typeof se.smeltPromptProfileVersion === 'number' && Number.isFinite(se.smeltPromptProfileVersion)
+          ? se.smeltPromptProfileVersion
+          : undefined
+      const srcCdsKey =
+        typeof se.contentDimensionSchemaKey === 'string' ? se.contentDimensionSchemaKey.trim() : undefined
+      const srcCdsVer =
+        typeof se.contentDimensionSchemaVersion === 'number' && Number.isFinite(se.contentDimensionSchemaVersion)
+          ? se.contentDimensionSchemaVersion
+          : undefined
+
+      return ok(res, {
+        ...exec.data,
+        refinementProfileKey: profile.key,
+        refinementProfileName: profile.name,
+        refinementProfileVersion: profile.version,
+        ...(srcSmeltKey ? { sourceSmeltPromptProfileKey: srcSmeltKey } : {}),
+        ...(srcSmeltVer !== undefined ? { sourceSmeltPromptProfileVersion: srcSmeltVer } : {}),
+        ...(srcCdsKey ? { sourceContentDimensionSchemaKey: srcCdsKey } : {}),
+        ...(srcCdsVer !== undefined ? { sourceContentDimensionSchemaVersion: srcCdsVer } : {}),
+        message: '已生成候选挖矿 Prompt 反推结果（不会自动替换 MiningPreset）',
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_refinements_error', msg)
+    }
+  })
+
+  app.get('/api/research/evaluation-benchmark-sets', async (_req, res) => {
+    try {
+      const items = await listMergedEvaluationBenchmarkSets()
+      return ok(res, { items })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'evaluation_benchmark_sets_list_error', msg)
+    }
+  })
+
+  app.get('/api/research/evaluation-benchmark-sets/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const row = await getMergedEvaluationBenchmarkSet(key)
+      if (!row) return bad(res, 404, 'not_found', '未找到该评测基准集。')
+      return ok(res, { benchmarkSet: row })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'evaluation_benchmark_sets_get_error', msg)
+    }
+  })
+
+  app.post('/api/research/evaluation-benchmark-sets', async (req, res) => {
+    try {
+      const r = await createUserEvaluationBenchmarkSet(req.body || {})
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { benchmarkSet: r.benchmarkSet })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'evaluation_benchmark_sets_create_error', msg)
+    }
+  })
+
+  app.put('/api/research/evaluation-benchmark-sets/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await updateEvaluationBenchmarkSet(key, req.body || {})
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { benchmarkSet: r.benchmarkSet })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'evaluation_benchmark_sets_update_error', msg)
+    }
+  })
+
+  app.delete('/api/research/evaluation-benchmark-sets/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await deleteEvaluationBenchmarkSet(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { key: r.key })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'evaluation_benchmark_sets_delete_error', msg)
+    }
+  })
+
+  app.post('/api/research/evaluation-benchmark-sets/:key/duplicate', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await duplicateEvaluationBenchmarkSet(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { benchmarkSet: r.benchmarkSet })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'evaluation_benchmark_sets_duplicate_error', msg)
+    }
+  })
+
+  app.get('/api/research/mining-prompt-candidates', async (_req, res) => {
+    try {
+      const items = await listMiningPromptCandidates()
+      return ok(res, { items })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_candidates_list_error', msg)
+    }
+  })
+
+  app.get('/api/research/mining-prompt-candidates/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const row = await getMiningPromptCandidate(key)
+      if (!row) return bad(res, 404, 'not_found', '未找到该挖矿 Prompt 候选。')
+      return ok(res, { candidate: row })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_candidates_get_error', msg)
+    }
+  })
+
+  app.post('/api/research/mining-prompt-candidates', async (req, res) => {
+    try {
+      const r = await createMiningPromptCandidate(req.body || {})
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { candidate: r.candidate })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_candidates_create_error', msg)
+    }
+  })
+
+  app.put('/api/research/mining-prompt-candidates/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await updateMiningPromptCandidate(key, req.body || {})
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { candidate: r.candidate })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_candidates_update_error', msg)
+    }
+  })
+
+  app.delete('/api/research/mining-prompt-candidates/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await deleteMiningPromptCandidate(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { key: r.key })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_candidates_delete_error', msg)
+    }
+  })
+
+  app.post('/api/research/mining-prompt-candidates/:key/duplicate', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await duplicateMiningPromptCandidate(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { candidate: r.candidate })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_candidates_duplicate_error', msg)
+    }
+  })
+
+  app.post('/api/research/mining-prompt-candidates/:key/mark-candidate', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await markMiningPromptCandidateAsCandidate(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { candidate: r.candidate })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_candidates_mark_candidate_error', msg)
+    }
+  })
+
+  app.post('/api/research/mining-prompt-candidates/:key/publish', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await publishMiningPromptCandidate(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { candidate: r.candidate })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_candidates_publish_error', msg)
+    }
+  })
+
+  app.post('/api/research/mining-prompt-candidates/:key/archive', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await archiveMiningPromptCandidate(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { candidate: r.candidate })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_candidates_archive_error', msg)
+    }
+  })
+
+  /**
+   * 已发布候选 → 新建 MiningPreset 自建记录（enabled=false，不自动替换/启用任何模板）。
+   * POST body: { baseMiningPresetKey?: string }
+   */
+  app.post('/api/research/mining-prompt-candidates/:key/create-mining-preset-draft', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const baseMiningPresetKey =
+        typeof req.body?.baseMiningPresetKey === 'string' ? req.body.baseMiningPresetKey.trim() : ''
+      const r = await createMiningPresetDraftFromPublishedCandidate(key, {
+        ...(baseMiningPresetKey ? { baseMiningPresetKey } : {}),
+      })
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      const p = r.preset
+      return ok(res, {
+        message:
+          '已生成 MiningPreset 草案（enabled=false，不会自动替换当前已启用的挖矿工艺；请到挖矿模板库审阅后再手动启用）。',
+        createdMiningPreset: {
+          key: p.key,
+          name: p.name,
+          enabled: p.enabled === true,
+          status: 'draft',
+        },
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_preset_from_candidate_error', msg)
+    }
+  })
+
+  app.get('/api/research/mining-prompt-benchmark-runs', async (req, res) => {
+    try {
+      const candidateKey = String(req.query?.candidateKey || '').trim()
+      const items = await listMiningPromptBenchmarkRuns({ candidateKey })
+      return ok(res, { items })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_benchmark_runs_list_error', msg)
+    }
+  })
+
+  app.get('/api/research/mining-prompt-benchmark-runs/:id', async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim()
+      const row = await getMiningPromptBenchmarkRun(id)
+      if (!row) return bad(res, 404, 'not_found', '未找到该 benchmark 运行记录。')
+      return ok(res, { run: row })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_benchmark_runs_get_error', msg)
+    }
+  })
+
+  app.post('/api/research/mining-prompt-benchmark-runs', async (req, res) => {
+    try {
+      const candidateKey = String(req.body?.candidateKey || '').trim()
+      const benchmarkSetKey = String(req.body?.benchmarkSetKey || '').trim()
+      if (!candidateKey || !benchmarkSetKey) {
+        return bad(res, 400, 'invalid_body', 'candidateKey 与 benchmarkSetKey 不能为空。')
+      }
+      const candidate = await getMiningPromptCandidate(candidateKey)
+      if (!candidate) return bad(res, 404, 'not_found', '未找到该挖矿 Prompt 候选。')
+      if (candidate.status === 'archived') {
+        return bad(res, 400, 'candidate_archived', '已归档候选无法运行 benchmark。')
+      }
+      const benchmarkSet = await getMergedEvaluationBenchmarkSet(benchmarkSetKey)
+      if (!benchmarkSet) return bad(res, 404, 'not_found', '未找到该评测基准集。')
+      if (benchmarkSet.status !== 'published') {
+        return bad(res, 400, 'benchmark_not_published', '仅可对已发布的评测基准集运行 benchmark。')
+      }
+
+      const exec = await executeMiningPromptBenchmark({ candidate, benchmarkSet })
+      if (!exec.ok) return bad(res, exec.status, exec.code, exec.message, exec.details)
+
+      const { run, passedSampleCount, sampleCount } = exec
+      await appendMiningPromptBenchmarkRun(run)
+      const summary = {
+        benchmarkSetKey: run.benchmarkSetKey,
+        sampleCount,
+        passedSampleCount,
+        ...(run.averageScore !== undefined ? { averageScore: run.averageScore } : {}),
+        recommendation: run.recommendation,
+      }
+      await patchMiningPromptCandidateBenchmarkFields(candidateKey, {
+        latestBenchmarkRunId: run.id,
+        latestBenchmarkSummary: summary,
+      })
+      const updated = await getMiningPromptCandidate(candidateKey)
+      return ok(res, { run, candidate: updated })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'mining_prompt_benchmark_runs_create_error', msg)
     }
   })
 
@@ -492,9 +1101,8 @@ export function registerResearchRoutes(app) {
   })
 
   /**
-   * 熔矿输入包组装（Phase 5）：校验 selectedFileIds 后，经 Admin 逐个拉取远端 md 正文并合并；
-   * 不执行大模型、不持久化。
-   * POST body: { selectedFileIds: string[] }
+   * 熔矿输入包组装（Phase 5）：远端 md + 可选语料目录文件；不执行大模型、不持久化。
+   * POST body: { selectedFileIds?: string[], selectedCorpus?: { corpusSourceKey: string, relativePaths: string[] } }
    */
   app.post('/api/research/jobs/:jobId/smelt-drafts', async (req, res) => {
     try {
@@ -502,12 +1110,26 @@ export function registerResearchRoutes(app) {
       if (!jobId) {
         return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
       }
-      const norm = normalizeSmeltDraftFileIds(req.body || {})
+      const norm = normalizeSmeltDraftInputs(req.body || {})
       if (!norm.ok) {
-        return bad(res, norm.status, norm.code, norm.message)
+        return bad(res, norm.status, norm.code, norm.message, norm.details)
       }
 
-      const built = await buildSmeltInputPackage(adminCfg, jobId, norm.fileIds)
+      let corpusPart = null
+      if (norm.corpusRelativePaths.length > 0) {
+        const cr = await buildCorpusPartForSmelt(norm.corpusSourceKey, norm.corpusRelativePaths)
+        if (!cr.ok) {
+          return bad(res, cr.status, cr.code, cr.message)
+        }
+        corpusPart = {
+          sourceKey: cr.sourceKey,
+          files: cr.files,
+          ...(cr.sourceName ? { sourceName: cr.sourceName } : {}),
+          relativePathsPreview: norm.corpusRelativePaths.slice(0, 5),
+        }
+      }
+
+      const built = await buildSmeltInputPackage(adminCfg, jobId, norm.fileIds, corpusPart)
       if (!built.ok) {
         return bad(res, built.status, built.code, built.message, built.details)
       }
@@ -524,6 +1146,7 @@ export function registerResearchRoutes(app) {
         message: '已完成熔矿输入包组装（最小阶段）',
         ...(p.folderSource !== undefined ? { folderSource: p.folderSource } : {}),
         ...(p.folderIsFallback !== undefined ? { folderIsFallback: p.folderIsFallback } : {}),
+        ...(p.corpusSourceSummary ? { corpusSourceSummary: p.corpusSourceSummary } : {}),
       })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -532,8 +1155,7 @@ export function registerResearchRoutes(app) {
   })
 
   /**
-   * 最小熔炼草案执行（Phase 6/7）：body 含 selectedFileIds + smeltPromptProfileKey；按配方调用 LLM。
-   * POST body: { selectedFileIds: string[], smeltPromptProfileKey: string }
+   * 最小熔炼草案执行（Phase 6/7）：body 含 selectedFileIds（可选空）+ 可选 selectedCorpus + smeltPromptProfileKey + contentDimensionSchemaKey（可选）。
    */
   app.post('/api/research/jobs/:jobId/smelt-executions', async (req, res) => {
     try {
@@ -541,9 +1163,9 @@ export function registerResearchRoutes(app) {
       if (!jobId) {
         return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
       }
-      const norm = normalizeSmeltDraftFileIds(req.body || {})
+      const norm = normalizeSmeltDraftInputs(req.body || {})
       if (!norm.ok) {
-        return bad(res, norm.status, norm.code, norm.message)
+        return bad(res, norm.status, norm.code, norm.message, norm.details)
       }
 
       const profileKey = String(req.body?.smeltPromptProfileKey || '').trim()
@@ -558,7 +1180,47 @@ export function registerResearchRoutes(app) {
         return bad(res, 400, 'smelt_profile_not_published', '该熔炼配方为草稿，请先发布或换用已发布配方。')
       }
 
-      const built = await buildSmeltInputPackage(adminCfg, jobId, norm.fileIds)
+      const rawSchemaKey = String(req.body?.contentDimensionSchemaKey || '').trim()
+      let cds = null
+      if (rawSchemaKey) {
+        cds = await getMergedContentDimensionSchema(rawSchemaKey)
+        if (!cds) {
+          return bad(res, 404, 'unknown_content_dimension_schema', `未找到内容维度 schema：${rawSchemaKey}`)
+        }
+        if (cds.status !== 'published') {
+          return bad(
+            res,
+            400,
+            'content_dimension_schema_not_published',
+            '该内容维度 schema 为草稿，请先发布或换用已发布 schema。',
+          )
+        }
+      } else {
+        cds = await getMergedContentDimensionSchema('content_dimension_baseline_v1')
+        if (!cds || cds.status !== 'published') {
+          const all = await listMergedContentDimensionSchemas()
+          cds = all.find((x) => x.status === 'published') || null
+        }
+        if (!cds) {
+          return bad(res, 400, 'no_published_content_dimension_schema', '没有已发布的内容维度 schema，无法熔炼。')
+        }
+      }
+
+      let corpusPart = null
+      if (norm.corpusRelativePaths.length > 0) {
+        const cr = await buildCorpusPartForSmelt(norm.corpusSourceKey, norm.corpusRelativePaths)
+        if (!cr.ok) {
+          return bad(res, cr.status, cr.code, cr.message)
+        }
+        corpusPart = {
+          sourceKey: cr.sourceKey,
+          files: cr.files,
+          ...(cr.sourceName ? { sourceName: cr.sourceName } : {}),
+          relativePathsPreview: norm.corpusRelativePaths.slice(0, 5),
+        }
+      }
+
+      const built = await buildSmeltInputPackage(adminCfg, jobId, norm.fileIds, corpusPart)
       if (!built.ok) {
         return bad(res, built.status, built.code, built.message, built.details)
       }
@@ -568,6 +1230,7 @@ export function registerResearchRoutes(app) {
         jobId: p.jobId,
         combinedContent: p.combinedContent,
         promptProfile: profile,
+        contentDimensionSchema: cds,
       })
       if (!exec.ok) {
         return bad(res, exec.status, exec.code, exec.message, exec.details)
@@ -583,6 +1246,19 @@ export function registerResearchRoutes(app) {
           : {}),
       }
 
+      const items = Array.isArray(cds.items) ? cds.items : []
+      const contentDimensionSchemaSnapshot = {
+        key: cds.key,
+        name: cds.name,
+        version: cds.version,
+        items: items.map((it) => ({
+          key: it.key,
+          label: it.label,
+          isRequired: !!it.isRequired,
+          sortOrder: Number(it.sortOrder) || 0,
+        })),
+      }
+
       return ok(res, {
         jobId: p.jobId,
         selectedCount: p.resolvedFiles.length,
@@ -592,16 +1268,113 @@ export function registerResearchRoutes(app) {
         promptGapHints: exec.data.promptGapHints,
         nextMiningQuestions: exec.data.nextMiningQuestions,
         smeltMarkdown: exec.data.smeltMarkdown,
+        dimensionCoverageGaps: Array.isArray(exec.data.dimensionCoverageGaps) ? exec.data.dimensionCoverageGaps : [],
+        ...(exec.data.miningPromptMutations && typeof exec.data.miningPromptMutations === 'object'
+          ? { miningPromptMutations: exec.data.miningPromptMutations }
+          : {}),
         smeltPromptProfileKey: profile.key,
         smeltPromptProfileName: profile.name,
         smeltPromptProfileVersion: profile.version,
         smeltAnalysisLayer: profile.analysisLayer,
         smeltPromptProfileSnapshot,
+        contentDimensionSchemaKey: cds.key,
+        contentDimensionSchemaName: cds.name,
+        contentDimensionSchemaVersion: cds.version,
+        contentDimensionSchemaSnapshot,
         message: '已生成最小熔炼草案',
+        ...(p.corpusSourceSummary ? { corpusSourceSummary: p.corpusSourceSummary } : {}),
       })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_smelt_executions_error', msg)
+    }
+  })
+
+  app.get('/api/research/corpus-sources', async (_req, res) => {
+    try {
+      const items = await listCorpusSources()
+      return ok(res, { items })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'corpus_sources_list_error', msg)
+    }
+  })
+
+  app.get('/api/research/corpus-sources/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const row = await getCorpusSource(key)
+      if (!row) return bad(res, 404, 'not_found', '未找到该语料来源。')
+      return ok(res, { corpusSource: row })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'corpus_sources_get_error', msg)
+    }
+  })
+
+  app.post('/api/research/corpus-sources', async (req, res) => {
+    try {
+      const r = await createCorpusSource(req.body || {})
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { corpusSource: r.corpusSource })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'corpus_sources_create_error', msg)
+    }
+  })
+
+  app.put('/api/research/corpus-sources/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await updateCorpusSource(key, req.body || {})
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { corpusSource: r.corpusSource })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'corpus_sources_update_error', msg)
+    }
+  })
+
+  app.delete('/api/research/corpus-sources/:key', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await deleteCorpusSource(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { key: r.key })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'corpus_sources_delete_error', msg)
+    }
+  })
+
+  app.post('/api/research/corpus-sources/:key/duplicate', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const r = await duplicateCorpusSource(key)
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { corpusSource: r.corpusSource })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'corpus_sources_duplicate_error', msg)
+    }
+  })
+
+  app.post('/api/research/corpus-sources/:key/query', async (req, res) => {
+    try {
+      const key = String(req.params.key || '').trim()
+      const src = await getCorpusSource(key)
+      if (!src) return bad(res, 404, 'not_found', '未找到该语料来源。')
+      if (src.status !== 'published') {
+        return bad(res, 400, 'corpus_source_not_published', '仅已发布语料来源可执行查询。')
+      }
+      const query = String(req.body?.query || '').trim()
+      const limit = Number(req.body?.limit)
+      const r = await queryCorpusSource(src, { query, limit })
+      if (!r.ok) return bad(res, r.status, r.code, r.message)
+      return ok(res, { items: r.items })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'corpus_sources_query_error', msg)
     }
   })
 

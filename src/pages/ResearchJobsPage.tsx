@@ -1,9 +1,18 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   ResearchTopicCandidateDraft,
   RuleCandidateDraft,
   TemplateCandidateDraft,
 } from '../domain/models'
+import type { ContentDimensionSchema } from '../domain/contentDimensionSchema'
+import type {
+  MiningPromptRefinementProfile,
+  MiningPromptRefinementResult,
+} from '../domain/miningPromptRefinementProfile'
+import type { MiningPromptCandidate } from '../domain/miningPromptCandidate'
+import type { EvaluationBenchmarkSet } from '../domain/evaluationBenchmarkSet'
+import type { CorpusQueryItem } from '../domain/corpusSource'
+import type { MiningPromptBenchmarkRun } from '../domain/miningPromptBenchmarkRun'
 import { SMELT_ANALYSIS_LAYER_LABELS, type SmeltPromptProfile } from '../domain/smeltPromptProfile'
 import {
   researchTopicCandidateDraftRepo,
@@ -24,26 +33,45 @@ import {
   readRuleCandidateDraftsFromStorage,
   readTemplateCandidateDraftsFromStorage,
 } from '../lib/researchCandidateDedupe'
+import { deriveResearchJobsWorkflowSuggestion } from '../lib/researchWorkflowSuggestions'
 import { ResearchRunContentPanel, type RunBodyView } from '../components/ResearchRunContentPanel'
 import { researchRunDetailPath } from './ResearchRunDetailPage'
 import {
   createJob,
+  createMiningPromptCandidate,
   createRawMineArchive,
   cronStatus,
   deleteJob,
+  getMiningPromptBenchmarkRun,
+  getMiningPromptCandidate,
   getRemoteRawMdContent,
   getResearchRunContent,
+  listCorpusSources,
+  listEvaluationBenchmarkSets,
   listJobs,
+  listMiningPresets,
   listRemoteRawMdFiles,
   listResearchPresets,
   listRuns,
+  listContentDimensionSchemas,
+  listMiningPromptRefinementProfiles,
   listSmeltPromptProfiles,
+  archiveMiningPromptCandidate,
+  createMiningPresetDraftFromCandidate,
+  markMiningPromptCandidateAsCandidate,
   patchJob,
+  postMiningPromptBenchmarkRun,
+  postMiningPromptRefinement,
+  publishMiningPromptCandidate,
   postSmeltDrafts,
   postSmeltExecutions,
+  queryCorpusSource,
   runJob,
+  type CorpusSource,
+  type MiningPreset,
   type SmeltDraftsResult,
   type SmeltExecutionResult,
+  type SmeltInputPayload,
   type RemoteRawMdContentPayload,
   type RemoteRawMdFileRow,
   type RemoteRawMdListPayload,
@@ -54,6 +82,13 @@ import {
 } from '../services/research/client'
 
 const SMELT_PROFILE_LS_PREFIX = 'storyforge.lab.smeltPromptProfileKey.byJob.'
+const CDS_SCHEMA_LS_PREFIX = 'storyforge.lab.contentDimensionSchemaKey.byJob.'
+const REFINEMENT_PROFILE_LS_PREFIX = 'storyforge.lab.miningPromptRefinementProfileKey.byJob.'
+const MINING_PROMPT_CANDIDATE_LS_PREFIX = 'storyforge.lab.miningPromptCandidateKey.byJob.'
+
+/** 远端原矿勾选 + 语料勾选合计上限（与 server/researchApi.mjs 一致） */
+const SMELT_COMBINED_MAX_FILES = 20
+const SMELT_PICK_LIMIT_HINT = `远端原矿与语料文件合计最多 ${SMELT_COMBINED_MAX_FILES} 条。`
 
 function runContentCacheKey(jobId: string, runId: string) {
   return `${jobId}::${runId}`
@@ -174,6 +209,11 @@ export function ResearchJobsPage(props: {
   onOpenAssets?: () => void
   onOpenMiningPresets?: () => void
   onOpenSmeltPromptProfiles?: () => void
+  onOpenContentDimensionSchemas?: () => void
+  onOpenMiningPromptRefinementProfiles?: () => void
+  onOpenMiningPromptCandidates?: () => void
+  onOpenEvaluationBenchmarkSets?: () => void
+  onOpenCorpusSources?: () => void
   onOpenDimensionRefinement?: () => void
   onOpenResearchTopicCandidates?: () => void
   onOpenRawMineArchives?: () => void
@@ -231,11 +271,48 @@ export function ResearchJobsPage(props: {
   const [smeltProfiles, setSmeltProfiles] = useState<SmeltPromptProfile[]>([])
   const [smeltProfilesLoading, setSmeltProfilesLoading] = useState(false)
   const [smeltProfileKey, setSmeltProfileKey] = useState('')
+  const [cdsSchemas, setCdsSchemas] = useState<ContentDimensionSchema[]>([])
+  const [cdsSchemasLoading, setCdsSchemasLoading] = useState(false)
+  const [cdsSchemaKey, setCdsSchemaKey] = useState('')
+  const [refinementProfiles, setRefinementProfiles] = useState<MiningPromptRefinementProfile[]>([])
+  const [refinementProfilesLoading, setRefinementProfilesLoading] = useState(false)
+  const [refinementProfileKey, setRefinementProfileKey] = useState('')
+  const [refinementBusy, setRefinementBusy] = useState(false)
+  const [refinementPanel, setRefinementPanel] = useState<
+    | { kind: 'ok'; data: MiningPromptRefinementResult }
+    | { kind: 'err'; code: string; message: string; modelTextPreview?: string }
+    | null
+  >(null)
+  const [refinementMdView, setRefinementMdView] = useState<RunBodyView>('render')
+  const [publishedBenchmarkSets, setPublishedBenchmarkSets] = useState<EvaluationBenchmarkSet[]>([])
+  const [benchmarkSetKeyPick, setBenchmarkSetKeyPick] = useState('')
+  const [linkedCandidate, setLinkedCandidate] = useState<MiningPromptCandidate | null>(null)
+  const [linkedCandidateLoading, setLinkedCandidateLoading] = useState(false)
+  const [saveCandidateBusy, setSaveCandidateBusy] = useState(false)
+  const [benchmarkRunBusy, setBenchmarkRunBusy] = useState(false)
+  const [gateBusy, setGateBusy] = useState(false)
+  const [miningPresetDraftBusy, setMiningPresetDraftBusy] = useState(false)
+  const [lastBenchmarkRun, setLastBenchmarkRun] = useState<MiningPromptBenchmarkRun | null>(null)
   const [remotePreviewId, setRemotePreviewId] = useState<string | null>(null)
   const [remotePreviewLoading, setRemotePreviewLoading] = useState(false)
   const [remotePreviewErr, setRemotePreviewErr] = useState('')
   const [remotePreviewPayload, setRemotePreviewPayload] = useState<RemoteRawMdContentPayload | null>(null)
   const [remoteMdView, setRemoteMdView] = useState<RunBodyView>('render')
+
+  const [miningPresetsAll, setMiningPresetsAll] = useState<MiningPreset[]>([])
+  const [miningPresetsListLoadOk, setMiningPresetsListLoadOk] = useState(false)
+  const [corpusSourcesAll, setCorpusSourcesAll] = useState<CorpusSource[]>([])
+  const [corpusSourceKeyPick, setCorpusSourceKeyPick] = useState('')
+  const [corpusQueryText, setCorpusQueryText] = useState('')
+  const [corpusQueryBusy, setCorpusQueryBusy] = useState(false)
+  const [corpusQueryErr, setCorpusQueryErr] = useState('')
+  const [corpusQueryItems, setCorpusQueryItems] = useState<CorpusQueryItem[]>([])
+  const [corpusCheckedPaths, setCorpusCheckedPaths] = useState<Set<string>>(() => new Set())
+  const [smeltDraftCorpusAttach, setSmeltDraftCorpusAttach] = useState<{
+    corpusSourceKey: string
+    relativePaths: string[]
+  } | null>(null)
+  const [filePickLimitErr, setFilePickLimitErr] = useState('')
 
   const [, setRuleDrafts] = useLocalStorageJsonState<RuleCandidateDraft[]>(
     ruleCandidateDraftRepo.storageKey,
@@ -257,37 +334,319 @@ export function ResearchJobsPage(props: {
     [smeltProfiles, smeltProfileKey],
   )
 
+  const selectedCdsSchema = useMemo(
+    () => cdsSchemas.find((s) => s.key === cdsSchemaKey) || null,
+    [cdsSchemas, cdsSchemaKey],
+  )
+
+  const selectedRefinementProfile = useMemo(
+    () => refinementProfiles.find((p) => p.key === refinementProfileKey) || null,
+    [refinementProfiles, refinementProfileKey],
+  )
+
+  const corpusPublished = useMemo(
+    () => corpusSourcesAll.filter((c) => c.status === 'published'),
+    [corpusSourcesAll],
+  )
+
+  const selectedMiningPreset = useMemo(() => {
+    if (!selected?.presetKey) return null
+    return miningPresetsAll.find((p) => p.key === selected.presetKey) || null
+  }, [miningPresetsAll, selected?.presetKey])
+
+  const smeltFilePickTotal = remoteCheckedIds.size + corpusCheckedPaths.size
+
+  const oreSmeltAnchorRef = useRef<HTMLDivElement | null>(null)
+  const smeltDraftBtnRef = useRef<HTMLButtonElement | null>(null)
+  const smeltExecBtnRef = useRef<HTMLButtonElement | null>(null)
+  const refinementBtnRef = useRef<HTMLButtonElement | null>(null)
+  const saveCandidateBtnRef = useRef<HTMLButtonElement | null>(null)
+  const benchmarkBtnRef = useRef<HTMLButtonElement | null>(null)
+  const markCandidateBtnRef = useRef<HTMLButtonElement | null>(null)
+  const publishBtnRef = useRef<HTMLButtonElement | null>(null)
+  const presetDraftBtnRef = useRef<HTMLButtonElement | null>(null)
+
+  const publishedCandidateHasPresetDraft = useMemo(() => {
+    if (!linkedCandidate || linkedCandidate.status !== 'published') return false
+    if (!miningPresetsListLoadOk) return false
+    const ck = String(linkedCandidate.key || '').trim()
+    if (!ck) return false
+    return miningPresetsAll.some((p) => String(p.sourceMiningPromptCandidateKey || '').trim() === ck)
+  }, [linkedCandidate, miningPresetsAll, miningPresetsListLoadOk])
+
+  const researchWorkflowSuggestion = useMemo(
+    () =>
+      deriveResearchJobsWorkflowSuggestion({
+        hasJob: !!selected,
+        inputTotal: smeltFilePickTotal,
+        smeltDraftOk: smeltDraftPanel?.kind === 'ok',
+        smeltDraftBusy,
+        smeltExecOk: smeltExecPanel?.kind === 'ok',
+        smeltExecBusy,
+        refinementOk: refinementPanel?.kind === 'ok',
+        refinementBusy,
+        linkedCandidate,
+        linkedCandidateLoading,
+        saveCandidateBusy,
+        benchmarkRunBusy,
+        gateBusy,
+        miningPresetDraftBusy,
+        smeltProfileKey,
+        cdsSchemaKey,
+        refinementProfileKey,
+        hasSmeltProfiles: smeltProfiles.length > 0,
+        hasCdsSchemas: cdsSchemas.length > 0,
+        hasRefinementProfiles: refinementProfiles.length > 0,
+        hasOpenMiningPresets: !!props.onOpenMiningPresets,
+        publishedCandidateHasPresetDraft,
+      }),
+    [
+      selected,
+      smeltFilePickTotal,
+      smeltDraftPanel,
+      smeltDraftBusy,
+      smeltExecPanel,
+      smeltExecBusy,
+      refinementPanel,
+      refinementBusy,
+      linkedCandidate,
+      linkedCandidateLoading,
+      saveCandidateBusy,
+      benchmarkRunBusy,
+      gateBusy,
+      miningPresetDraftBusy,
+      smeltProfileKey,
+      cdsSchemaKey,
+      refinementProfileKey,
+      smeltProfiles.length,
+      cdsSchemas.length,
+      refinementProfiles.length,
+      props.onOpenMiningPresets,
+      publishedCandidateHasPresetDraft,
+    ],
+  )
+
+  const runResearchWorkflowPrimary = useCallback(() => {
+    const a = researchWorkflowSuggestion.primaryAction
+    const scrollToOreSmelt = () => {
+      setRemoteRawOpen(true)
+      const tryScroll = () => {
+        oreSmeltAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(tryScroll)
+      })
+    }
+    switch (a) {
+      case 'scroll_ore_smelt':
+        scrollToOreSmelt()
+        return
+      case 'click_smelt_draft':
+        smeltDraftBtnRef.current?.click()
+        return
+      case 'click_smelt_exec':
+        smeltExecBtnRef.current?.click()
+        return
+      case 'click_refinement':
+        refinementBtnRef.current?.click()
+        return
+      case 'click_save_candidate':
+        saveCandidateBtnRef.current?.click()
+        return
+      case 'click_benchmark':
+        benchmarkBtnRef.current?.click()
+        return
+      case 'click_mark_candidate':
+        markCandidateBtnRef.current?.click()
+        return
+      case 'click_publish_candidate':
+        publishBtnRef.current?.click()
+        return
+      case 'click_create_preset_draft':
+        presetDraftBtnRef.current?.click()
+        return
+      case 'open_mining_presets':
+        props.onOpenMiningPresets?.()
+        return
+      case 'open_mining_candidates':
+        props.onOpenMiningPromptCandidates?.()
+        return
+      default:
+        return
+    }
+  }, [
+    researchWorkflowSuggestion.primaryAction,
+    props.onOpenMiningPresets,
+    props.onOpenMiningPromptCandidates,
+  ])
+
+  const runResearchWorkflowSecondary = useCallback(() => {
+    const s = researchWorkflowSuggestion.secondary
+    if (!s) return
+    if (s.action === 'open_mining_presets') props.onOpenMiningPresets?.()
+    if (s.action === 'open_mining_candidates') props.onOpenMiningPromptCandidates?.()
+  }, [
+    researchWorkflowSuggestion.secondary,
+    props.onOpenMiningPresets,
+    props.onOpenMiningPromptCandidates,
+  ])
+
+  const refreshLinkedCandidate = useCallback(async () => {
+    if (!selectedId) {
+      setLinkedCandidate(null)
+      setLastBenchmarkRun(null)
+      return
+    }
+    let savedKey = ''
+    try {
+      savedKey = localStorage.getItem(`${MINING_PROMPT_CANDIDATE_LS_PREFIX}${selectedId}`)?.trim() || ''
+    } catch {
+      savedKey = ''
+    }
+    if (!savedKey) {
+      setLinkedCandidate(null)
+      setLastBenchmarkRun(null)
+      return
+    }
+    setLinkedCandidateLoading(true)
+    const r = await getMiningPromptCandidate(savedKey)
+    setLinkedCandidateLoading(false)
+    if (!r.ok) {
+      setLinkedCandidate(null)
+      setLastBenchmarkRun(null)
+      return
+    }
+    const c = r.data.candidate
+    setLinkedCandidate(c)
+    if (c.latestBenchmarkRunId) {
+      const br = await getMiningPromptBenchmarkRun(c.latestBenchmarkRunId)
+      if (br.ok) setLastBenchmarkRun(br.data.run)
+      else setLastBenchmarkRun(null)
+    } else {
+      setLastBenchmarkRun(null)
+    }
+  }, [selectedId])
+
+  useEffect(() => {
+    void refreshLinkedCandidate()
+  }, [refreshLinkedCandidate])
+
+  const refreshMiningPresetsAll = useCallback(async () => {
+    const pm = await listMiningPresets()
+    if (pm.ok) {
+      setMiningPresetsAll(pm.data.items || [])
+      setMiningPresetsListLoadOk(true)
+    } else {
+      setMiningPresetsAll([])
+      setMiningPresetsListLoadOk(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const r = await listEvaluationBenchmarkSets()
+      if (cancelled || !r.ok) return
+      const pub = (r.data.items || []).filter((x) => x.status === 'published')
+      setPublishedBenchmarkSets(pub)
+      setBenchmarkSetKeyPick((cur) => {
+        if (cur && pub.some((x) => x.key === cur)) return cur
+        const baseline = pub.find((x) => x.key === 'content_mining_benchmark_baseline_v1')
+        return baseline?.key || pub[0]?.key || ''
+      })
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   useEffect(() => {
     if (!selectedId) {
       setSmeltProfiles([])
       setSmeltProfileKey('')
+      setCdsSchemas([])
+      setCdsSchemaKey('')
+      setRefinementProfiles([])
+      setRefinementProfileKey('')
+      setRefinementPanel(null)
       return
     }
+    setRefinementPanel(null)
     setSmeltProfiles([])
+    setCdsSchemas([])
+    setRefinementProfiles([])
     let cancelled = false
     setSmeltProfilesLoading(true)
+    setCdsSchemasLoading(true)
+    setRefinementProfilesLoading(true)
     void (async () => {
-      const r = await listSmeltPromptProfiles()
+      const [rSmelt, rCds, rRef] = await Promise.all([
+        listSmeltPromptProfiles(),
+        listContentDimensionSchemas(),
+        listMiningPromptRefinementProfiles(),
+      ])
       if (cancelled) return
       setSmeltProfilesLoading(false)
-      if (!r.ok) {
+      setCdsSchemasLoading(false)
+      setRefinementProfilesLoading(false)
+      if (!rSmelt.ok) {
         setSmeltProfiles([])
         setSmeltProfileKey('')
-        return
-      }
-      const published = (r.data.items || []).filter((p) => p.status === 'published')
-      setSmeltProfiles(published)
-      const lsKey = `${SMELT_PROFILE_LS_PREFIX}${selectedId}`
-      try {
-        const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(lsKey) : null
-        const pick = saved && published.some((p) => p.key === saved) ? saved : published[0]?.key || ''
-        setSmeltProfileKey(pick)
-        if (typeof localStorage !== 'undefined' && pick && saved !== pick) {
-          localStorage.setItem(lsKey, pick)
+      } else {
+        const published = (rSmelt.data.items || []).filter((p) => p.status === 'published')
+        setSmeltProfiles(published)
+        const lsKey = `${SMELT_PROFILE_LS_PREFIX}${selectedId}`
+        try {
+          const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(lsKey) : null
+          const pick = saved && published.some((p) => p.key === saved) ? saved : published[0]?.key || ''
+          setSmeltProfileKey(pick)
+          if (typeof localStorage !== 'undefined' && pick && saved !== pick) {
+            localStorage.setItem(lsKey, pick)
+          }
+        } catch {
+          const pick = published[0]?.key || ''
+          setSmeltProfileKey(pick)
         }
-      } catch {
-        const pick = published[0]?.key || ''
-        setSmeltProfileKey(pick)
+      }
+      if (!rCds.ok) {
+        setCdsSchemas([])
+        setCdsSchemaKey('')
+      } else {
+        const publishedCds = (rCds.data.items || []).filter((s) => s.status === 'published')
+        setCdsSchemas(publishedCds)
+        const lsCds = `${CDS_SCHEMA_LS_PREFIX}${selectedId}`
+        try {
+          const savedCds = typeof localStorage !== 'undefined' ? localStorage.getItem(lsCds) : null
+          const pickCds =
+            savedCds && publishedCds.some((s) => s.key === savedCds) ? savedCds : publishedCds[0]?.key || ''
+          setCdsSchemaKey(pickCds)
+          if (typeof localStorage !== 'undefined' && pickCds && savedCds !== pickCds) {
+            localStorage.setItem(lsCds, pickCds)
+          }
+        } catch {
+          const pickCds = publishedCds[0]?.key || ''
+          setCdsSchemaKey(pickCds)
+        }
+      }
+      if (!rRef.ok) {
+        setRefinementProfiles([])
+        setRefinementProfileKey('')
+      } else {
+        const publishedRef = (rRef.data.items || []).filter((p) => p.status === 'published')
+        setRefinementProfiles(publishedRef)
+        const lsRef = `${REFINEMENT_PROFILE_LS_PREFIX}${selectedId}`
+        try {
+          const savedRef = typeof localStorage !== 'undefined' ? localStorage.getItem(lsRef) : null
+          const pickRef =
+            savedRef && publishedRef.some((p) => p.key === savedRef) ? savedRef : publishedRef[0]?.key || ''
+          setRefinementProfileKey(pickRef)
+          if (typeof localStorage !== 'undefined' && pickRef && savedRef !== pickRef) {
+            localStorage.setItem(lsRef, pickRef)
+          }
+        } catch {
+          const pickRef = publishedRef[0]?.key || ''
+          setRefinementProfileKey(pickRef)
+        }
       }
     })()
     return () => {
@@ -295,14 +654,12 @@ export function ResearchJobsPage(props: {
     }
   }, [selectedId])
 
-  /** 列表刷新后：当前 key 若不在已发布列表中（例如曾记住的配方被改回 draft），回退到首个已发布并写回 localStorage */
+  /** 列表刷新后：当前 key 若不在已发布列表中，回退到首个已发布并写回 localStorage */
   useEffect(() => {
-    if (!selectedId || smeltProfilesLoading) return
+    if (!selectedId || smeltProfilesLoading || cdsSchemasLoading || refinementProfilesLoading) return
     if (smeltProfiles.length === 0) {
       if (smeltProfileKey) setSmeltProfileKey('')
-      return
-    }
-    if (!smeltProfileKey || !smeltProfiles.some((p) => p.key === smeltProfileKey)) {
+    } else if (!smeltProfileKey || !smeltProfiles.some((p) => p.key === smeltProfileKey)) {
       const pick = smeltProfiles[0].key
       setSmeltProfileKey(pick)
       try {
@@ -311,7 +668,40 @@ export function ResearchJobsPage(props: {
         /* ignore */
       }
     }
-  }, [selectedId, smeltProfiles, smeltProfilesLoading, smeltProfileKey])
+    if (cdsSchemas.length === 0) {
+      if (cdsSchemaKey) setCdsSchemaKey('')
+    } else if (!cdsSchemaKey || !cdsSchemas.some((s) => s.key === cdsSchemaKey)) {
+      const pick = cdsSchemas[0].key
+      setCdsSchemaKey(pick)
+      try {
+        localStorage.setItem(`${CDS_SCHEMA_LS_PREFIX}${selectedId}`, pick)
+      } catch {
+        /* ignore */
+      }
+    }
+    if (refinementProfiles.length === 0) {
+      if (refinementProfileKey) setRefinementProfileKey('')
+    } else if (!refinementProfileKey || !refinementProfiles.some((p) => p.key === refinementProfileKey)) {
+      const pick = refinementProfiles[0].key
+      setRefinementProfileKey(pick)
+      try {
+        localStorage.setItem(`${REFINEMENT_PROFILE_LS_PREFIX}${selectedId}`, pick)
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [
+    selectedId,
+    smeltProfiles,
+    smeltProfilesLoading,
+    smeltProfileKey,
+    cdsSchemas,
+    cdsSchemasLoading,
+    cdsSchemaKey,
+    refinementProfiles,
+    refinementProfilesLoading,
+    refinementProfileKey,
+  ])
 
   useEffect(() => {
     setRemoteRawOpen(false)
@@ -328,6 +718,13 @@ export function ResearchJobsPage(props: {
     setRemotePreviewErr('')
     setRemotePreviewPayload(null)
     setRemoteMdView('render')
+    setCorpusQueryText('')
+    setCorpusQueryErr('')
+    setCorpusQueryItems([])
+    setCorpusQueryBusy(false)
+    setCorpusCheckedPaths(new Set())
+    setSmeltDraftCorpusAttach(null)
+    setFilePickLimitErr('')
   }, [selectedId])
 
   useEffect(() => {
@@ -691,6 +1088,40 @@ export function ResearchJobsPage(props: {
   }, [])
 
   useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      await refreshMiningPresetsAll()
+      if (cancelled) return
+      const cs = await listCorpusSources()
+      if (cancelled) return
+      if (cs.ok) setCorpusSourcesAll(cs.data.items || [])
+      else setCorpusSourcesAll([])
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [refreshMiningPresetsAll])
+
+  useEffect(() => {
+    if (!selectedId) {
+      setCorpusSourceKeyPick('')
+      return
+    }
+    if (corpusPublished.length === 0) {
+      setCorpusSourceKeyPick('')
+      return
+    }
+    const def = selectedMiningPreset?.defaultCorpusSourceKey?.trim()
+    if (def && corpusPublished.some((c) => c.key === def)) {
+      setCorpusSourceKeyPick(def)
+      return
+    }
+    setCorpusSourceKeyPick((cur) =>
+      cur && corpusPublished.some((c) => c.key === cur) ? cur : corpusPublished[0].key,
+    )
+  }, [selectedId, corpusPublished, selectedMiningPreset?.defaultCorpusSourceKey])
+
+  useEffect(() => {
     if (selectedId) refreshRuns(selectedId)
   }, [selectedId])
 
@@ -823,6 +1254,15 @@ export function ResearchJobsPage(props: {
               挖矿模板库
             </button>
           )}
+          {props.onOpenCorpusSources && (
+            <button
+              type="button"
+              className="rounded-lg border border-teal-500/25 bg-teal-500/10 px-3 py-2 text-sm text-teal-100 hover:bg-teal-500/15"
+              onClick={() => props.onOpenCorpusSources?.()}
+            >
+              语料来源
+            </button>
+          )}
         </div>
       </div>
 
@@ -831,15 +1271,76 @@ export function ResearchJobsPage(props: {
         你已在<strong className="text-white/90"> 定时研究 </strong>（主实验页）。请先<strong className="text-white/90">选任务</strong>，再按下方「本页操作顺序」向下游推进。
       </div>
 
+      <div className="rounded-lg border border-white/10 bg-black/25 px-3 py-2 text-[11px] leading-relaxed text-white/58">
+        <span className="font-semibold text-white/72">系统口径：</span>
+        本页与语料来源、挖矿/熔炼/反推/候选/评测等资产共同构成<strong className="text-white/80">受控</strong>闭环：熔炼、反推、保存候选、benchmark、发布与生成
+        MiningPreset 草案均为<strong className="text-white/80">显式操作</strong>，不会自动替换当前 MiningPreset。完整说明与操作对账见仓库{' '}
+        <code className="rounded bg-black/40 px-1 font-mono text-[10px] text-teal-100/88">
+          docs/story-forge-evolution-workflow.md
+        </code>
+        。
+      </div>
+
+      <div className="rounded-lg border border-violet-500/30 bg-violet-950/[0.18] px-3 py-2.5">
+        <div className="text-[10px] font-semibold uppercase tracking-wide text-violet-200/90">下一步建议</div>
+        {selected ? (
+          <div className="mt-0.5 text-[10px] text-white/45">
+            输入 {smeltFilePickTotal} 条 · 熔矿 {smeltDraftPanel?.kind === 'ok' ? '已完成' : '未完成'} · 熔炼草案{' '}
+            {smeltExecPanel?.kind === 'ok' ? '已完成' : '未完成'} · 反推 {refinementPanel?.kind === 'ok' ? '已完成' : '未完成'} ·
+            候选 {linkedCandidateLoading ? '同步中…' : linkedCandidate ? linkedCandidate.status : '未关联'}
+          </div>
+        ) : null}
+        <div className="mt-1 text-sm font-medium text-violet-50/95">{researchWorkflowSuggestion.title}</div>
+        <p className="mt-1 text-[11px] leading-relaxed text-white/62">{researchWorkflowSuggestion.description}</p>
+        {researchWorkflowSuggestion.blockedReason && !researchWorkflowSuggestion.isAvailable ? (
+          <p className="mt-1 text-[10px] text-amber-200/90">{researchWorkflowSuggestion.blockedReason}</p>
+        ) : null}
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={
+              researchWorkflowSuggestion.primaryAction === 'none' ||
+              (!researchWorkflowSuggestion.isAvailable &&
+                researchWorkflowSuggestion.primaryAction !== 'scroll_ore_smelt')
+            }
+            onClick={runResearchWorkflowPrimary}
+            className={[
+              'rounded-md px-3 py-1.5 text-xs font-semibold transition',
+              researchWorkflowSuggestion.primaryAction === 'none' ||
+              (!researchWorkflowSuggestion.isAvailable &&
+                researchWorkflowSuggestion.primaryAction !== 'scroll_ore_smelt')
+                ? 'cursor-not-allowed border border-white/10 bg-white/5 text-white/35'
+                : 'border border-violet-400/45 bg-violet-500/25 text-violet-50 hover:bg-violet-500/35',
+            ].join(' ')}
+          >
+            {researchWorkflowSuggestion.actionLabel}
+          </button>
+          {researchWorkflowSuggestion.secondary ? (
+            <button
+              type="button"
+              onClick={runResearchWorkflowSecondary}
+              className="rounded-md border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] text-white/75 hover:bg-white/10"
+            >
+              {researchWorkflowSuggestion.secondary.actionLabel}
+            </button>
+          ) : null}
+        </div>
+      </div>
+
       <div className="rounded-xl border border-white/10 bg-black/25 p-4">
         <div className="text-sm font-semibold text-white/90">本页操作顺序（下一步做什么）</div>
         <p className="mt-1 text-[11px] text-white/45">按编号在屏幕上从上到下完成即可；右侧 runs 与正文区在选中任务后出现。</p>
         <div className="mt-3 rounded-lg border border-amber-500/25 bg-amber-500/[0.08] px-3 py-2 text-[11px] leading-relaxed text-amber-50/90">
           <span className="font-semibold text-amber-100/95">原矿熔炼（显式三步）：</span>
-          在下方「原矿 / 熔炼」区先勾选远端原矿，再选择当前使用的<strong className="text-white/90"> 已发布熔炼 Prompt</strong>
-          （SmeltPromptProfile：决定 analysisLayer 与输出边界），最后执行「开始熔矿 / 生成熔炼草案」。同一批原矿可按不同配方重熔，得到不同口径的草案。本次结果会附带所用配方的
-          <strong className="text-white/85"> name / key / version / analysisLayer</strong> 及
-          <strong className="text-white/85"> 轻量 snapshot</strong>（与结果区展示一致），便于复盘「这次是按什么工艺熔出来的」。
+          在下方「原矿 / 熔炼」区勾选<strong className="text-white/85"> 远端原矿 </strong>和/或通过
+          <strong className="text-white/85"> 语料来源（CorpusSource）检索 </strong>
+          勾选本地语料文件，再选择当前使用的<strong className="text-white/90"> 已发布内容维度 Schema</strong>
+          （扫描角度与引导问题）与<strong className="text-white/90"> 已发布熔炼 Prompt</strong>
+          （SmeltPromptProfile：analysisLayer 与输出边界），最后执行「开始熔矿 / 生成熔炼草案」。同一批原矿可按不同配方重熔，得到不同口径的草案。本次结果会附带所用
+          <strong className="text-white/85"> 熔炼 Prompt：name / key / version / analysisLayer</strong> 及
+          <strong className="text-white/85"> 轻量 snapshot</strong>，以及
+          <strong className="text-white/85"> 内容维度 schema：name / key / version</strong> 与
+          <strong className="text-white/85"> 维度轻量快照</strong>（与结果区展示一致），便于复盘「这次是按什么工艺、哪套坐标系熔出来的」。
         </div>
         <ol className="mt-3 grid list-none gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <li className="rounded-lg border border-white/10 bg-black/30 p-3">
@@ -892,6 +1393,15 @@ export function ResearchJobsPage(props: {
               挖矿模板库
             </button>
           )}
+          {props.onOpenCorpusSources && (
+            <button
+              type="button"
+              className="rounded-md border border-teal-500/25 bg-teal-500/10 px-2.5 py-1 text-[11px] text-teal-100 hover:bg-teal-500/15"
+              onClick={() => props.onOpenCorpusSources?.()}
+            >
+              语料来源
+            </button>
+          )}
           {props.onOpenSmeltPromptProfiles && (
             <button
               type="button"
@@ -899,6 +1409,42 @@ export function ResearchJobsPage(props: {
               onClick={() => props.onOpenSmeltPromptProfiles?.()}
             >
               熔炼 Prompt
+            </button>
+          )}
+          {props.onOpenContentDimensionSchemas && (
+            <button
+              type="button"
+              className="rounded-md border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] text-white/80 hover:bg-white/10"
+              onClick={() => props.onOpenContentDimensionSchemas?.()}
+            >
+              内容维度 Schema
+            </button>
+          )}
+          {props.onOpenMiningPromptRefinementProfiles && (
+            <button
+              type="button"
+              className="rounded-md border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] text-white/80 hover:bg-white/10"
+              onClick={() => props.onOpenMiningPromptRefinementProfiles?.()}
+            >
+              挖矿 Prompt 反推
+            </button>
+          )}
+          {props.onOpenMiningPromptCandidates && (
+            <button
+              type="button"
+              className="rounded-md border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] text-white/80 hover:bg-white/10"
+              onClick={() => props.onOpenMiningPromptCandidates?.()}
+            >
+              挖矿 Prompt 候选
+            </button>
+          )}
+          {props.onOpenEvaluationBenchmarkSets && (
+            <button
+              type="button"
+              className="rounded-md border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] text-white/80 hover:bg-white/10"
+              onClick={() => props.onOpenEvaluationBenchmarkSets?.()}
+            >
+              评测基准
             </button>
           )}
           {props.onOpenRawMineArchives && (
@@ -1208,7 +1754,10 @@ export function ResearchJobsPage(props: {
               </div>
 
               {remoteRawOpen && selected && (
-                <div className="rounded-xl border border-amber-500/25 bg-amber-950/20 p-4">
+                <div
+                  ref={oreSmeltAnchorRef}
+                  className="rounded-xl border border-amber-500/25 bg-amber-950/20 p-4"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="text-sm font-semibold text-amber-100/95">远端原矿（OpenClaw Admin）</div>
                     <button
@@ -1264,6 +1813,19 @@ export function ResearchJobsPage(props: {
                             className="rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-white/75 hover:bg-white/10"
                             onClick={() => {
                               const ids = remoteFilesFromPayload(remoteRawList).map((f) => f.id)
+                              const cap = Math.max(0, SMELT_COMBINED_MAX_FILES - corpusCheckedPaths.size)
+                              if (cap === 0) {
+                                setFilePickLimitErr(SMELT_PICK_LIMIT_HINT)
+                                return
+                              }
+                              if (ids.length > cap) {
+                                setFilePickLimitErr(
+                                  `列表中共 ${ids.length} 个文件，已按「${SMELT_PICK_LIMIT_HINT.slice(0, -1)}」自动只选前 ${cap} 个远端项。`,
+                                )
+                                setRemoteCheckedIds(new Set(ids.slice(0, cap)))
+                                return
+                              }
+                              setFilePickLimitErr('')
                               setRemoteCheckedIds(new Set(ids))
                             }}
                           >
@@ -1316,8 +1878,17 @@ export function ResearchJobsPage(props: {
                                     onChange={() => {
                                       setRemoteCheckedIds((prev) => {
                                         const next = new Set(prev)
-                                        if (next.has(f.id)) next.delete(f.id)
-                                        else next.add(f.id)
+                                        if (next.has(f.id)) {
+                                          next.delete(f.id)
+                                          setFilePickLimitErr('')
+                                          return next
+                                        }
+                                        if (corpusCheckedPaths.size + next.size + 1 > SMELT_COMBINED_MAX_FILES) {
+                                          setFilePickLimitErr(SMELT_PICK_LIMIT_HINT)
+                                          return prev
+                                        }
+                                        next.add(f.id)
+                                        setFilePickLimitErr('')
                                         return next
                                       })
                                     }}
@@ -1333,6 +1904,68 @@ export function ResearchJobsPage(props: {
                               )
                             })
                           )}
+                        </div>
+                        <div className="mt-3 rounded-lg border border-teal-500/25 bg-teal-950/20 px-3 py-2">
+                          <div className="text-[10px] font-semibold uppercase tracking-wide text-white/40">
+                            内容维度 Schema
+                          </div>
+                          <div className="mt-1 text-[11px] text-teal-100/90">
+                            当前：
+                            <span className="font-medium text-white">
+                              {cdsSchemasLoading ? '加载中…' : selectedCdsSchema?.name || '—'}
+                            </span>
+                            {selectedCdsSchema ? (
+                              <>
+                                <span className="mx-1 text-white/35">·</span>
+                                <span className="font-mono text-white/65">{selectedCdsSchema.key}</span>
+                                <span className="mx-1 text-white/35">·</span>v{selectedCdsSchema.version}
+                                <span className="mx-1 text-white/35">·</span>
+                                {selectedCdsSchema.items?.length ?? 0} 维
+                              </>
+                            ) : null}
+                          </div>
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <select
+                              className="min-w-[12rem] flex-1 rounded-md border border-white/15 bg-black/35 px-2 py-1.5 text-[11px] text-white outline-none focus:border-teal-400/40"
+                              value={cdsSchemaKey}
+                              disabled={cdsSchemasLoading || cdsSchemas.length === 0}
+                              onChange={(e) => {
+                                const k = e.target.value
+                                setCdsSchemaKey(k)
+                                if (selectedId && k) {
+                                  try {
+                                    localStorage.setItem(`${CDS_SCHEMA_LS_PREFIX}${selectedId}`, k)
+                                  } catch {
+                                    /* ignore */
+                                  }
+                                }
+                              }}
+                            >
+                              {cdsSchemas.length === 0 ? (
+                                <option value="">暂无已发布 schema</option>
+                              ) : (
+                                cdsSchemas.map((s) => (
+                                  <option key={s.key} value={s.key}>
+                                    {s.name} ({s.key})
+                                  </option>
+                                ))
+                              )}
+                            </select>
+                            {props.onOpenContentDimensionSchemas ? (
+                              <button
+                                type="button"
+                                onClick={() => props.onOpenContentDimensionSchemas?.()}
+                                className="shrink-0 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-white/75 hover:bg-white/10"
+                              >
+                                管理内容维度
+                              </button>
+                            ) : null}
+                          </div>
+                          {!cdsSchemasLoading && cdsSchemas.length === 0 ? (
+                            <p className="mt-1 text-[10px] text-amber-200/90">
+                              没有已发布的内容维度 schema。请先到「内容维度 Schema」管理页发布一套（内置基线默认可用）。
+                            </p>
+                          ) : null}
                         </div>
                         <div className="mt-3 rounded-lg border border-cyan-500/25 bg-cyan-950/20 px-3 py-2">
                           <div className="text-[10px] font-semibold uppercase tracking-wide text-white/40">熔炼 Prompt</div>
@@ -1396,28 +2029,193 @@ export function ResearchJobsPage(props: {
                             </p>
                           ) : null}
                         </div>
+                        <div className="mt-3 space-y-2 rounded-lg border border-teal-400/25 bg-teal-950/20 px-3 py-2">
+                          <div className="text-[10px] font-semibold uppercase tracking-wide text-white/40">
+                            语料来源（CorpusSource）
+                          </div>
+                          <p className="text-[11px] leading-relaxed text-teal-100/85">
+                            与远端原矿<strong className="text-white/85"> 并行 </strong>
+                            ：可只选远端、只选语料或混合；合计勾选不超过 {SMELT_COMBINED_MAX_FILES}{' '}
+                            个文件。仅<strong className="text-white/85">已发布</strong>
+                            的语料来源可查询。
+                          </p>
+                          {selectedMiningPreset?.defaultCorpusSourceKey ? (
+                            <div className="text-[10px] text-white/55">
+                              当前任务 MiningPreset 默认语料：
+                              <span className="ml-1 font-mono text-teal-100/90">{selectedMiningPreset.defaultCorpusSourceKey}</span>
+                            </div>
+                          ) : null}
+                          <div className="flex flex-wrap items-end gap-2">
+                            <label className="min-w-[10rem] flex-1 space-y-1">
+                              <span className="text-[10px] text-white/50">查询所用来源</span>
+                              <select
+                                className="w-full rounded-md border border-white/15 bg-black/35 px-2 py-1.5 font-mono text-[11px] text-white outline-none focus:border-teal-400/40"
+                                value={corpusSourceKeyPick}
+                                onChange={(e) => setCorpusSourceKeyPick(e.target.value)}
+                                disabled={corpusPublished.length === 0}
+                              >
+                                {corpusPublished.length === 0 ? (
+                                  <option value="">暂无已发布语料来源</option>
+                                ) : (
+                                  corpusPublished.map((c) => (
+                                    <option key={c.key} value={c.key}>
+                                      {c.name} ({c.key})
+                                    </option>
+                                  ))
+                                )}
+                              </select>
+                            </label>
+                            <label className="min-w-[12rem] flex-[2] space-y-1">
+                              <span className="text-[10px] text-white/50">检索关键词 / 任务简述</span>
+                              <input
+                                className="w-full rounded-md border border-white/15 bg-black/35 px-2 py-1.5 text-[11px] text-white outline-none focus:border-teal-400/40"
+                                value={corpusQueryText}
+                                onChange={(e) => setCorpusQueryText(e.target.value)}
+                                placeholder="可留空，按弱相关排序取前若干条"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              disabled={!corpusSourceKeyPick || corpusQueryBusy}
+                              className={[
+                                'rounded-md px-3 py-1.5 text-xs font-semibold transition',
+                                !corpusSourceKeyPick || corpusQueryBusy
+                                  ? 'cursor-not-allowed border border-white/10 bg-white/5 text-white/35'
+                                  : 'border border-teal-400/40 bg-teal-500/25 text-teal-50 hover:bg-teal-500/35',
+                              ].join(' ')}
+                              onClick={() => {
+                                if (!corpusSourceKeyPick || corpusQueryBusy) return
+                                setCorpusQueryErr('')
+                                setCorpusQueryBusy(true)
+                                void (async () => {
+                                  const r = await queryCorpusSource(corpusSourceKeyPick, {
+                                    query: corpusQueryText.trim(),
+                                    limit: 24,
+                                  })
+                                  setCorpusQueryBusy(false)
+                                  if (!r.ok) {
+                                    setCorpusQueryErr(`${r.error.code}: ${r.error.message}`)
+                                    setCorpusQueryItems([])
+                                    return
+                                  }
+                                  setCorpusQueryItems(r.data.items || [])
+                                })()
+                              }}
+                            >
+                              {corpusQueryBusy ? '检索中…' : '从语料来源检索原矿'}
+                            </button>
+                            {props.onOpenCorpusSources ? (
+                              <button
+                                type="button"
+                                onClick={() => props.onOpenCorpusSources?.()}
+                                className="rounded-md border border-white/15 bg-white/5 px-2 py-1.5 text-[10px] text-white/75 hover:bg-white/10"
+                              >
+                                管理语料来源
+                              </button>
+                            ) : null}
+                          </div>
+                          {corpusQueryErr ? <div className="text-[10px] text-red-200/90">{corpusQueryErr}</div> : null}
+                          {corpusQueryItems.length > 0 ? (
+                            <ul className="max-h-52 space-y-1.5 overflow-y-auto rounded-md border border-white/10 bg-black/25 p-2">
+                              {corpusQueryItems.map((it) => (
+                                <li key={it.path} className="flex gap-2 text-[10px] leading-snug">
+                                  <input
+                                    type="checkbox"
+                                    className="mt-0.5 shrink-0"
+                                    checked={corpusCheckedPaths.has(it.path)}
+                                    onChange={() => {
+                                      setCorpusCheckedPaths((prev) => {
+                                        const next = new Set(prev)
+                                        if (next.has(it.path)) {
+                                          next.delete(it.path)
+                                          setFilePickLimitErr('')
+                                          return next
+                                        }
+                                        if (
+                                          remoteCheckedIds.size + next.size + 1 >
+                                          SMELT_COMBINED_MAX_FILES
+                                        ) {
+                                          setFilePickLimitErr(SMELT_PICK_LIMIT_HINT)
+                                          return prev
+                                        }
+                                        next.add(it.path)
+                                        setFilePickLimitErr('')
+                                        return next
+                                      })
+                                    }}
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="font-mono text-teal-100/90">{it.fileName}</div>
+                                    <div className="truncate text-white/40">{it.path}</div>
+                                    <div className="line-clamp-2 text-white/55">{it.snippet}</div>
+                                    <div className="text-white/35">
+                                      score {Number(it.score).toFixed(3)}
+                                      {it.matchReason ? (
+                                        <span className="ml-2 text-white/45">· {it.matchReason}</span>
+                                      ) : null}
+                                    </div>
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </div>
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-400/25 bg-violet-950/25 px-3 py-2">
-                          <div className="text-[11px] text-violet-100/85">
-                            第 3 步 · 已选 <span className="font-semibold text-violet-50">{remoteCheckedIds.size}</span>{' '}
-                            个文件
+                          <div className="min-w-0 flex-1 text-[11px] text-violet-100/85">
+                            第 3 步 · 远端{' '}
+                            <span className="font-semibold text-violet-50">{remoteCheckedIds.size}</span> 个 · 语料{' '}
+                            <span className="font-semibold text-violet-50">{corpusCheckedPaths.size}</span> 个 · 合计{' '}
+                            <span className="font-semibold text-violet-50">
+                              {smeltFilePickTotal}/{SMELT_COMBINED_MAX_FILES}
+                            </span>
+                            {smeltFilePickTotal > SMELT_COMBINED_MAX_FILES ? (
+                              <span className="ml-2 text-red-200/90">（超过上限，请减少勾选）</span>
+                            ) : null}
+                            {filePickLimitErr ? (
+                              <div className="mt-1 text-[10px] text-amber-200/90">{filePickLimitErr}</div>
+                            ) : null}
                           </div>
                           <button
+                            ref={smeltDraftBtnRef}
                             type="button"
-                            disabled={remoteCheckedIds.size === 0 || smeltDraftBusy}
+                            disabled={
+                              smeltFilePickTotal === 0 ||
+                              smeltFilePickTotal > SMELT_COMBINED_MAX_FILES ||
+                              smeltDraftBusy
+                            }
                             className={[
                               'rounded-md px-3 py-1.5 text-xs font-semibold transition',
-                              remoteCheckedIds.size === 0 || smeltDraftBusy
+                              smeltFilePickTotal === 0 ||
+                              smeltFilePickTotal > SMELT_COMBINED_MAX_FILES ||
+                              smeltDraftBusy
                                 ? 'cursor-not-allowed border border-white/10 bg-white/5 text-white/35'
                                 : 'border border-violet-400/40 bg-violet-500/25 text-violet-50 hover:bg-violet-500/35',
                             ].join(' ')}
                             onClick={() => {
-                              if (!selected || remoteCheckedIds.size === 0 || smeltDraftBusy) return
+                              if (
+                                !selected ||
+                                smeltFilePickTotal === 0 ||
+                                smeltFilePickTotal > SMELT_COMBINED_MAX_FILES ||
+                                smeltDraftBusy
+                              )
+                                return
                               setSmeltDraftPanel(null)
                               setSmeltExecPanel(null)
+                              setSmeltDraftCorpusAttach(null)
                               setSmeltDraftBusy(true)
-                              const ids = Array.from(remoteCheckedIds)
+                              const payload: SmeltInputPayload = {
+                                selectedFileIds: Array.from(remoteCheckedIds),
+                                ...(corpusCheckedPaths.size > 0 && corpusSourceKeyPick
+                                  ? {
+                                      selectedCorpus: {
+                                        corpusSourceKey: corpusSourceKeyPick,
+                                        relativePaths: Array.from(corpusCheckedPaths),
+                                      },
+                                    }
+                                  : {}),
+                              }
                               void (async () => {
-                                const r = await postSmeltDrafts(selected.id, ids)
+                                const r = await postSmeltDrafts(selected.id, payload)
                                 setSmeltDraftBusy(false)
                                 if (!r.ok) {
                                   const det =
@@ -1438,6 +2236,14 @@ export function ResearchJobsPage(props: {
                                 }
                                 setSmeltExecPanel(null)
                                 setSmeltDraftPanel({ kind: 'ok', data: r.data })
+                                setSmeltDraftCorpusAttach(
+                                  corpusCheckedPaths.size > 0 && corpusSourceKeyPick
+                                    ? {
+                                        corpusSourceKey: corpusSourceKeyPick,
+                                        relativePaths: Array.from(corpusCheckedPaths),
+                                      }
+                                    : null,
+                                )
                               })()
                             }}
                           >
@@ -1462,6 +2268,37 @@ export function ResearchJobsPage(props: {
                                 </li>
                               ))}
                             </ul>
+                            {smeltDraftPanel.data.corpusSourceSummary ? (
+                              <div className="space-y-1 rounded-md border border-teal-400/25 bg-teal-950/30 px-2 py-1.5 text-[10px] text-teal-100/90">
+                                <div className="font-semibold text-teal-50/95">语料回溯（CorpusSource）</div>
+                                <div>
+                                  <span className="text-white/55">显示名</span>：{' '}
+                                  <span className="font-medium text-white">
+                                    {smeltDraftPanel.data.corpusSourceSummary.corpusSourceName?.trim() ||
+                                      smeltDraftPanel.data.corpusSourceSummary.corpusSourceKey}
+                                  </span>
+                                </div>
+                                <div className="font-mono text-white/65">
+                                  key={smeltDraftPanel.data.corpusSourceSummary.corpusSourceKey}
+                                </div>
+                                <div>
+                                  文件数：{' '}
+                                  <span className="font-semibold tabular-nums text-white">
+                                    {smeltDraftPanel.data.corpusSourceSummary.selectedCorpusFileCount}
+                                  </span>
+                                </div>
+                                {smeltDraftPanel.data.corpusSourceSummary.selectedCorpusRelativePathsPreview &&
+                                smeltDraftPanel.data.corpusSourceSummary.selectedCorpusRelativePathsPreview.length >
+                                  0 ? (
+                                  <div className="break-all text-white/70">
+                                    路径预览：{' '}
+                                    {smeltDraftPanel.data.corpusSourceSummary.selectedCorpusRelativePathsPreview.join(
+                                      ', ',
+                                    )}
+                                  </div>
+                                ) : null}
+                              </div>
+                            ) : null}
                             {typeof smeltDraftPanel.data.folderSource === 'string' &&
                             smeltDraftPanel.data.folderSource.trim() ? (
                               <div className="text-[10px] text-white/45">
@@ -1485,11 +2322,22 @@ export function ResearchJobsPage(props: {
                               </pre>
                             </div>
                             <button
+                              ref={smeltExecBtnRef}
                               type="button"
-                              disabled={smeltExecBusy || !smeltProfileKey || smeltProfiles.length === 0}
+                              disabled={
+                                smeltExecBusy ||
+                                !smeltProfileKey ||
+                                smeltProfiles.length === 0 ||
+                                !cdsSchemaKey ||
+                                cdsSchemas.length === 0
+                              }
                               className={[
                                 'mt-1 w-full rounded-md px-3 py-2 text-xs font-semibold transition',
-                                smeltExecBusy || !smeltProfileKey || smeltProfiles.length === 0
+                                smeltExecBusy ||
+                                !smeltProfileKey ||
+                                smeltProfiles.length === 0 ||
+                                !cdsSchemaKey ||
+                                cdsSchemas.length === 0
                                   ? 'cursor-not-allowed border border-white/10 bg-white/5 text-white/35'
                                   : 'border border-indigo-400/35 bg-indigo-500/20 text-indigo-100 hover:bg-indigo-500/30',
                               ].join(' ')}
@@ -1498,16 +2346,24 @@ export function ResearchJobsPage(props: {
                                   !selected ||
                                   smeltDraftPanel.kind !== 'ok' ||
                                   smeltExecBusy ||
-                                  !smeltProfileKey
+                                  !smeltProfileKey ||
+                                  !cdsSchemaKey
                                 )
                                   return
-                                const ids = smeltDraftPanel.data.resolvedFiles.map((f) => f.fileId)
+                                const remoteIds = smeltDraftPanel.data.resolvedFiles
+                                  .filter((f) => !String(f.fileId).startsWith('corpus:'))
+                                  .map((f) => f.fileId)
                                 setSmeltExecPanel(null)
+                                setRefinementPanel(null)
                                 setSmeltExecBusy(true)
                                 void (async () => {
                                   const r = await postSmeltExecutions(selected.id, {
-                                    selectedFileIds: ids,
+                                    selectedFileIds: remoteIds,
+                                    ...(smeltDraftCorpusAttach && smeltDraftCorpusAttach.relativePaths.length > 0
+                                      ? { selectedCorpus: smeltDraftCorpusAttach }
+                                      : {}),
                                     smeltPromptProfileKey: smeltProfileKey,
+                                    contentDimensionSchemaKey: cdsSchemaKey,
                                   })
                                   setSmeltExecBusy(false)
                                   if (!r.ok) {
@@ -1544,6 +2400,37 @@ export function ResearchJobsPage(props: {
                         {smeltExecPanel?.kind === 'ok' ? (
                           <div className="mt-2 space-y-2 rounded-lg border border-indigo-400/30 bg-indigo-950/25 p-3 text-[11px] leading-relaxed text-indigo-100/95">
                             <div className="font-semibold text-indigo-50/95">{smeltExecPanel.data.message}</div>
+                            {smeltExecPanel.data.corpusSourceSummary ? (
+                              <div className="space-y-1 rounded-md border border-teal-400/25 bg-teal-950/30 px-2 py-1.5 text-[10px] text-teal-100/90">
+                                <div className="font-semibold text-teal-50/95">语料回溯（CorpusSource）</div>
+                                <div>
+                                  <span className="text-white/55">显示名</span>：{' '}
+                                  <span className="font-medium text-white">
+                                    {smeltExecPanel.data.corpusSourceSummary.corpusSourceName?.trim() ||
+                                      smeltExecPanel.data.corpusSourceSummary.corpusSourceKey}
+                                  </span>
+                                </div>
+                                <div className="font-mono text-white/65">
+                                  key={smeltExecPanel.data.corpusSourceSummary.corpusSourceKey}
+                                </div>
+                                <div>
+                                  文件数：{' '}
+                                  <span className="font-semibold tabular-nums text-white">
+                                    {smeltExecPanel.data.corpusSourceSummary.selectedCorpusFileCount}
+                                  </span>
+                                </div>
+                                {smeltExecPanel.data.corpusSourceSummary.selectedCorpusRelativePathsPreview &&
+                                smeltExecPanel.data.corpusSourceSummary.selectedCorpusRelativePathsPreview.length >
+                                  0 ? (
+                                  <div className="break-all text-white/70">
+                                    路径预览：{' '}
+                                    {smeltExecPanel.data.corpusSourceSummary.selectedCorpusRelativePathsPreview.join(
+                                      ', ',
+                                    )}
+                                  </div>
+                                ) : null}
+                              </div>
+                            ) : null}
                             <div className="rounded-md border border-white/10 bg-black/25 px-2 py-1.5 text-[10px] text-white/75">
                               <div>
                                 熔炼配方{' '}
@@ -1562,6 +2449,27 @@ export function ResearchJobsPage(props: {
                                   forbidden{' '}
                                   {smeltExecPanel.data.smeltPromptProfileSnapshot.forbiddenInstructions?.length ?? 0}{' '}
                                   条）
+                                </div>
+                              ) : null}
+                            </div>
+                            <div className="rounded-md border border-white/10 bg-black/25 px-2 py-1.5 text-[10px] text-white/75">
+                              <div>
+                                内容维度{' '}
+                                <span className="font-medium text-white">{smeltExecPanel.data.contentDimensionSchemaName}</span>
+                              </div>
+                              <div className="mt-0.5 font-mono text-white/55">
+                                key={smeltExecPanel.data.contentDimensionSchemaKey} · v
+                                {smeltExecPanel.data.contentDimensionSchemaVersion}
+                                {smeltExecPanel.data.contentDimensionSchemaSnapshot ? (
+                                  <span className="text-white/45">
+                                    {' '}
+                                    · {smeltExecPanel.data.contentDimensionSchemaSnapshot.items.length} 维
+                                  </span>
+                                ) : null}
+                              </div>
+                              {smeltExecPanel.data.contentDimensionSchemaSnapshot ? (
+                                <div className="mt-1 text-[9px] text-white/40">
+                                  已返回维度轻量快照（key / label / 必看 / sortOrder），便于复盘本次扫描坐标系。
                                 </div>
                               ) : null}
                             </div>
@@ -1603,6 +2511,62 @@ export function ResearchJobsPage(props: {
                                 </ul>
                               </div>
                             ) : null}
+                            <div className="rounded-md border border-rose-400/25 bg-rose-950/25 px-2 py-2">
+                              <div className="text-[10px] font-semibold text-rose-100/95">内容维度覆盖缺口</div>
+                              {(smeltExecPanel.data.dimensionCoverageGaps?.length ?? 0) > 0 ? (
+                                <ul className="mt-1.5 list-inside list-disc space-y-0.5 text-[11px] text-white/78">
+                                  {(smeltExecPanel.data.dimensionCoverageGaps ?? []).slice(0, 5).map((t, i) => (
+                                    <li key={`dcg-${i}`}>{t}</li>
+                                  ))}
+                                </ul>
+                              ) : (
+                                <div className="mt-1 text-[10px] text-white/45">本轮未返回</div>
+                              )}
+                            </div>
+                            <div className="rounded-md border border-sky-400/25 bg-sky-950/25 px-2 py-2">
+                              <div className="text-[10px] font-semibold text-sky-100/95">下一轮挖矿候选改进</div>
+                              {smeltExecPanel.data.miningPromptMutations ? (
+                                <>
+                                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-white/72">
+                                    <span>
+                                      新增维度{' '}
+                                      <span className="font-semibold text-white/90">
+                                        {smeltExecPanel.data.miningPromptMutations.dimensionsToAdd.length}
+                                      </span>
+                                    </span>
+                                    <span>
+                                      加强角度{' '}
+                                      <span className="font-semibold text-white/90">
+                                        {smeltExecPanel.data.miningPromptMutations.anglesToStrengthen.length}
+                                      </span>
+                                    </span>
+                                    <span>
+                                      建议删/弱问题{' '}
+                                      <span className="font-semibold text-white/90">
+                                        {smeltExecPanel.data.miningPromptMutations.questionsToRemove.length}
+                                      </span>
+                                    </span>
+                                    <span>
+                                      资料向 hints{' '}
+                                      <span className="font-semibold text-white/90">
+                                        {smeltExecPanel.data.miningPromptMutations.retrievalHints.length}
+                                      </span>
+                                    </span>
+                                  </div>
+                                  <details className="mt-2 rounded border border-white/10 bg-black/30 px-2 py-1.5">
+                                    <summary className="cursor-pointer select-none text-[10px] text-sky-200/95">
+                                      候选挖矿 prompt 草案（Markdown）
+                                    </summary>
+                                    <pre className="mt-2 max-h-44 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-white/80">
+                                      {smeltExecPanel.data.miningPromptMutations.candidatePromptMarkdown.trim() ||
+                                        '（空）'}
+                                    </pre>
+                                  </details>
+                                </>
+                              ) : (
+                                <div className="mt-1 text-[10px] text-white/45">本轮未返回</div>
+                              )}
+                            </div>
                             <div>
                               <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-white/40">
                                 smeltMarkdown
@@ -1639,6 +2603,493 @@ export function ResearchJobsPage(props: {
                                   markdown={smeltExecPanel.data.smeltMarkdown}
                                 />
                               </div>
+                            </div>
+                            <div className="border-t border-white/10 pt-3">
+                              <div className="text-[10px] font-semibold uppercase tracking-wide text-white/45">
+                                反推候选挖矿 Prompt
+                              </div>
+                              <p className="mt-1 text-[10px] text-white/45">
+                                该结果为候选，不会自动替换当前 MiningPreset。
+                              </p>
+                              <div className="mt-2 rounded-lg border border-lime-500/25 bg-lime-950/20 px-3 py-2">
+                                <div className="text-[10px] text-lime-100/90">
+                                  当前反推工艺：
+                                  <span className="font-medium text-white">
+                                    {refinementProfilesLoading ? '加载中…' : selectedRefinementProfile?.name || '—'}
+                                  </span>
+                                </div>
+                                <div className="mt-2 flex flex-wrap items-center gap-2">
+                                  <select
+                                    className="min-w-[11rem] flex-1 rounded-md border border-white/15 bg-black/35 px-2 py-1.5 text-[11px] text-white outline-none focus:border-lime-400/40"
+                                    value={refinementProfileKey}
+                                    disabled={refinementProfilesLoading || refinementProfiles.length === 0}
+                                    onChange={(e) => {
+                                      const k = e.target.value
+                                      setRefinementProfileKey(k)
+                                      if (selectedId && k) {
+                                        try {
+                                          localStorage.setItem(`${REFINEMENT_PROFILE_LS_PREFIX}${selectedId}`, k)
+                                        } catch {
+                                          /* ignore */
+                                        }
+                                      }
+                                    }}
+                                  >
+                                    {refinementProfiles.length === 0 ? (
+                                      <option value="">暂无已发布反推工艺</option>
+                                    ) : (
+                                      refinementProfiles.map((p) => (
+                                        <option key={p.key} value={p.key}>
+                                          {p.name} ({p.key})
+                                        </option>
+                                      ))
+                                    )}
+                                  </select>
+                                  {props.onOpenMiningPromptRefinementProfiles ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => props.onOpenMiningPromptRefinementProfiles?.()}
+                                      className="shrink-0 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-white/75 hover:bg-white/10"
+                                    >
+                                      管理反推工艺
+                                    </button>
+                                  ) : null}
+                                </div>
+                                <button
+                                  ref={refinementBtnRef}
+                                  type="button"
+                                  disabled={
+                                    refinementBusy ||
+                                    !refinementProfileKey ||
+                                    refinementProfiles.length === 0
+                                  }
+                                  className={[
+                                    'mt-2 w-full rounded-md px-3 py-2 text-xs font-semibold transition',
+                                    refinementBusy || !refinementProfileKey || refinementProfiles.length === 0
+                                      ? 'cursor-not-allowed border border-white/10 bg-white/5 text-white/35'
+                                      : 'border border-lime-400/40 bg-lime-500/20 text-lime-50 hover:bg-lime-500/30',
+                                  ].join(' ')}
+                                  onClick={() => {
+                                    if (!selected || smeltExecPanel?.kind !== 'ok' || refinementBusy) return
+                                    setRefinementBusy(true)
+                                    setRefinementPanel(null)
+                                    void (async () => {
+                                      const r = await postMiningPromptRefinement({
+                                        refinementProfileKey,
+                                        jobId: selected.id,
+                                        smeltExecution: smeltExecPanel.data,
+                                      })
+                                      setRefinementBusy(false)
+                                      if (!r.ok) {
+                                        const det =
+                                          r.error.details && typeof r.error.details === 'object'
+                                            ? (r.error.details as Record<string, unknown>)
+                                            : null
+                                        const modelTextPreview =
+                                          det && typeof det.modelTextPreview === 'string'
+                                            ? det.modelTextPreview
+                                            : undefined
+                                        setRefinementPanel({
+                                          kind: 'err',
+                                          code: r.error.code,
+                                          message: r.error.message,
+                                          modelTextPreview,
+                                        })
+                                        return
+                                      }
+                                      setRefinementMdView('render')
+                                      setRefinementPanel({ kind: 'ok', data: r.data })
+                                    })()
+                                  }}
+                                >
+                                  {refinementBusy ? '反推中…' : '生成候选挖矿 Prompt'}
+                                </button>
+                              </div>
+                              {refinementPanel?.kind === 'err' ? (
+                                <div className="mt-2 rounded-md border border-red-400/25 bg-red-950/25 px-2 py-2 text-[10px] text-red-100/95">
+                                  <div className="font-semibold">{refinementPanel.code}</div>
+                                  <div className="mt-0.5">{refinementPanel.message}</div>
+                                  {refinementPanel.modelTextPreview ? (
+                                    <pre className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[9px] text-white/70">
+                                      {refinementPanel.modelTextPreview}
+                                    </pre>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                              {refinementPanel?.kind === 'ok' ? (
+                                <div className="mt-2 space-y-2 rounded-lg border border-lime-400/30 bg-lime-950/25 p-3 text-[11px] text-lime-50/95">
+                                  <div className="text-[10px] text-white/55">{refinementPanel.data.message}</div>
+                                  <div className="text-[10px] text-white/50">
+                                    工艺 {refinementPanel.data.refinementProfileName} ·{' '}
+                                    <span className="font-mono">{refinementPanel.data.refinementProfileKey}</span> · v
+                                    {refinementPanel.data.refinementProfileVersion}
+                                  </div>
+                                  <div>
+                                    <div className="mb-0.5 text-[10px] font-semibold text-white/55">反推说明</div>
+                                    <div className="mb-2 flex flex-wrap gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => setRefinementMdView('render')}
+                                        className={[
+                                          'rounded-md px-2 py-1 text-[10px] font-semibold',
+                                          refinementMdView === 'render'
+                                            ? 'bg-lime-500/25 text-lime-100'
+                                            : 'border border-white/15 bg-white/5 text-white/65 hover:bg-white/10',
+                                        ].join(' ')}
+                                      >
+                                        渲染
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setRefinementMdView('raw')}
+                                        className={[
+                                          'rounded-md px-2 py-1 text-[10px] font-semibold',
+                                          refinementMdView === 'raw'
+                                            ? 'bg-lime-500/25 text-lime-100'
+                                            : 'border border-white/15 bg-white/5 text-white/65 hover:bg-white/10',
+                                        ].join(' ')}
+                                      >
+                                        Raw
+                                      </button>
+                                    </div>
+                                    <div className="max-h-40 min-h-0 overflow-y-auto rounded-md border border-white/10 bg-black/35 p-2">
+                                      <ResearchRunContentPanel
+                                        view={refinementMdView}
+                                        markdown={refinementPanel.data.refinementMarkdown}
+                                      />
+                                    </div>
+                                  </div>
+                                  <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-white/72">
+                                    <span>
+                                      新增维度{' '}
+                                      <span className="font-semibold text-white/90">
+                                        {refinementPanel.data.dimensionsToAdd.length}
+                                      </span>
+                                    </span>
+                                    <span>
+                                      加强角度{' '}
+                                      <span className="font-semibold text-white/90">
+                                        {refinementPanel.data.anglesToStrengthen.length}
+                                      </span>
+                                    </span>
+                                    <span>
+                                      删除问题{' '}
+                                      <span className="font-semibold text-white/90">
+                                        {refinementPanel.data.questionsToRemove.length}
+                                      </span>
+                                    </span>
+                                    <span>
+                                      资料 hints{' '}
+                                      <span className="font-semibold text-white/90">
+                                        {refinementPanel.data.retrievalHints.length}
+                                      </span>
+                                    </span>
+                                  </div>
+                                  <details className="rounded border border-white/10 bg-black/30 px-2 py-1.5">
+                                    <summary className="cursor-pointer select-none text-[10px] text-lime-200/95">
+                                      候选挖矿 Prompt（Markdown）
+                                    </summary>
+                                    <pre className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-white/85">
+                                      {refinementPanel.data.candidateMiningPromptMarkdown || '（空）'}
+                                    </pre>
+                                  </details>
+
+                                  <div className="border-t border-lime-500/20 pt-2">
+                                    <div className="text-[10px] font-semibold text-white/55">候选资产 / Benchmark / 发布门</div>
+                                    <p className="mt-0.5 text-[10px] text-white/45">
+                                      保存为服务端 MiningPromptCandidate（默认 draft）；可跑已发布评测基准；发布门不改写 MiningPreset。
+                                    </p>
+                                    <button
+                                      ref={saveCandidateBtnRef}
+                                      type="button"
+                                      disabled={saveCandidateBusy || !selected}
+                                      className={[
+                                        'mt-2 w-full rounded-md px-3 py-2 text-xs font-semibold transition',
+                                        saveCandidateBusy || !selected
+                                          ? 'cursor-not-allowed border border-white/10 bg-white/5 text-white/35'
+                                          : 'border border-white/20 bg-white/10 text-white hover:bg-white/15',
+                                      ].join(' ')}
+                                      onClick={() => {
+                                        if (!selected || saveCandidateBusy) return
+                                        const d = refinementPanel.data
+                                        setSaveCandidateBusy(true)
+                                        void (async () => {
+                                          const r = await createMiningPromptCandidate({
+                                            name: `${selected.name || selected.id} 候选挖矿 Prompt`,
+                                            candidateMiningPromptMarkdown: d.candidateMiningPromptMarkdown,
+                                            refinementMarkdown: d.refinementMarkdown,
+                                            dimensionsToAdd: d.dimensionsToAdd,
+                                            anglesToStrengthen: d.anglesToStrengthen,
+                                            questionsToRemove: d.questionsToRemove,
+                                            retrievalHints: d.retrievalHints,
+                                            sourceRefinementProfileKey: d.refinementProfileKey,
+                                            sourceRefinementProfileVersion: d.refinementProfileVersion,
+                                            sourceSmeltPromptProfileKey: d.sourceSmeltPromptProfileKey,
+                                            sourceSmeltPromptProfileVersion: d.sourceSmeltPromptProfileVersion,
+                                            sourceContentDimensionSchemaKey: d.sourceContentDimensionSchemaKey,
+                                            sourceContentDimensionSchemaVersion: d.sourceContentDimensionSchemaVersion,
+                                          })
+                                          setSaveCandidateBusy(false)
+                                          if (!r.ok) {
+                                            window.alert(`保存失败：${r.error.code}: ${r.error.message}`)
+                                            return
+                                          }
+                                          try {
+                                            localStorage.setItem(
+                                              `${MINING_PROMPT_CANDIDATE_LS_PREFIX}${selected.id}`,
+                                              r.data.candidate.key,
+                                            )
+                                          } catch {
+                                            /* ignore */
+                                          }
+                                          await refreshLinkedCandidate()
+                                          window.alert(`已保存为候选资产：${r.data.candidate.key}`)
+                                        })()
+                                      }}
+                                    >
+                                      {saveCandidateBusy ? '保存中…' : '保存为候选挖矿 Prompt'}
+                                    </button>
+
+                                    {linkedCandidateLoading ? (
+                                      <div className="mt-2 text-[10px] text-white/45">同步已关联候选…</div>
+                                    ) : linkedCandidate ? (
+                                      <div className="mt-2 space-y-2 rounded-md border border-white/10 bg-black/30 p-2 text-[10px] text-white/75">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <span className="font-mono text-lime-200/90">{linkedCandidate.key}</span>
+                                          <span className="rounded border border-white/15 px-1.5 py-0.5 text-[9px] uppercase">
+                                            {linkedCandidate.status}
+                                          </span>
+                                          <span className="text-white/45">v{linkedCandidate.version}</span>
+                                        </div>
+                                        {linkedCandidate.latestBenchmarkSummary ? (
+                                          <div className="text-white/60">
+                                            最新 benchmark：{linkedCandidate.latestBenchmarkSummary.benchmarkSetKey || '—'}{' '}
+                                            · 通过 {linkedCandidate.latestBenchmarkSummary.passedSampleCount}/
+                                            {linkedCandidate.latestBenchmarkSummary.sampleCount}
+                                            {linkedCandidate.latestBenchmarkSummary.averageScore != null
+                                              ? ` · 均分 ${linkedCandidate.latestBenchmarkSummary.averageScore.toFixed(2)}`
+                                              : ''}
+                                            {linkedCandidate.latestBenchmarkSummary.recommendation
+                                              ? ` · ${linkedCandidate.latestBenchmarkSummary.recommendation}`
+                                              : ''}
+                                          </div>
+                                        ) : (
+                                          <div className="text-amber-200/85">尚未运行 benchmark。</div>
+                                        )}
+
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <select
+                                            className="min-w-[10rem] flex-1 rounded border border-white/15 bg-black/40 px-2 py-1 text-[10px] text-white"
+                                            value={benchmarkSetKeyPick}
+                                            onChange={(e) => setBenchmarkSetKeyPick(e.target.value)}
+                                            disabled={publishedBenchmarkSets.length === 0 || benchmarkRunBusy}
+                                          >
+                                            {publishedBenchmarkSets.length === 0 ? (
+                                              <option value="">无已发布基准集</option>
+                                            ) : (
+                                              publishedBenchmarkSets.map((b) => (
+                                                <option key={b.key} value={b.key}>
+                                                  {b.name} ({b.key})
+                                                </option>
+                                              ))
+                                            )}
+                                          </select>
+                                          <button
+                                            ref={benchmarkBtnRef}
+                                            type="button"
+                                            disabled={
+                                              benchmarkRunBusy ||
+                                              !benchmarkSetKeyPick ||
+                                              linkedCandidate.status === 'archived'
+                                            }
+                                            className={[
+                                              'rounded-md px-2 py-1 text-[10px] font-semibold',
+                                              benchmarkRunBusy ||
+                                              !benchmarkSetKeyPick ||
+                                              linkedCandidate.status === 'archived'
+                                                ? 'cursor-not-allowed border border-white/10 bg-white/5 text-white/35'
+                                                : 'border border-cyan-400/35 bg-cyan-500/15 text-cyan-50 hover:bg-cyan-500/25',
+                                            ].join(' ')}
+                                            onClick={() => {
+                                              if (!benchmarkSetKeyPick || benchmarkRunBusy) return
+                                              setBenchmarkRunBusy(true)
+                                              void (async () => {
+                                                const r = await postMiningPromptBenchmarkRun({
+                                                  candidateKey: linkedCandidate.key,
+                                                  benchmarkSetKey: benchmarkSetKeyPick,
+                                                })
+                                                setBenchmarkRunBusy(false)
+                                                if (!r.ok) {
+                                                  window.alert(`Benchmark 失败：${r.error.code}: ${r.error.message}`)
+                                                  return
+                                                }
+                                                setLinkedCandidate(r.data.candidate)
+                                                setLastBenchmarkRun(r.data.run)
+                                              })()
+                                            }}
+                                          >
+                                            {benchmarkRunBusy ? '运行中…' : '运行 Benchmark'}
+                                          </button>
+                                        </div>
+
+                                        {lastBenchmarkRun && lastBenchmarkRun.candidateKey === linkedCandidate.key ? (
+                                          <details className="rounded border border-white/10 bg-black/25 px-2 py-1">
+                                            <summary className="cursor-pointer text-[10px] text-cyan-200/90">
+                                              本次 benchmark 摘要
+                                            </summary>
+                                            <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap font-mono text-[9px] text-white/80">
+                                              {lastBenchmarkRun.summaryMarkdown}
+                                            </pre>
+                                          </details>
+                                        ) : null}
+
+                                        <div className="flex flex-wrap gap-2">
+                                          {linkedCandidate.status === 'draft' ? (
+                                            <button
+                                              ref={markCandidateBtnRef}
+                                              type="button"
+                                              disabled={gateBusy}
+                                              onClick={() => {
+                                                setGateBusy(true)
+                                                void (async () => {
+                                                  const r = await markMiningPromptCandidateAsCandidate(linkedCandidate.key)
+                                                  setGateBusy(false)
+                                                  if (!r.ok) {
+                                                    window.alert(r.error.message)
+                                                    return
+                                                  }
+                                                  setLinkedCandidate(r.data.candidate)
+                                                })()
+                                              }}
+                                              className="rounded border border-sky-400/30 bg-sky-500/15 px-2 py-1 text-[10px] text-sky-100 hover:bg-sky-500/25 disabled:opacity-40"
+                                            >
+                                              标记为 candidate
+                                            </button>
+                                          ) : null}
+                                          {linkedCandidate.status === 'candidate' ? (
+                                            <button
+                                              ref={publishBtnRef}
+                                              type="button"
+                                              disabled={gateBusy}
+                                              onClick={() => {
+                                                const sum = linkedCandidate.latestBenchmarkSummary
+                                                const warn =
+                                                  !linkedCandidate.latestBenchmarkRunId ||
+                                                  (sum && sum.recommendation !== 'publishable')
+                                                if (warn) {
+                                                  const ok = window.confirm(
+                                                    '尚未跑 benchmark 或最新推荐不是 publishable。仍要发布为「已发布候选资产」吗？（不会改写 MiningPreset）',
+                                                  )
+                                                  if (!ok) return
+                                                }
+                                                setGateBusy(true)
+                                                void (async () => {
+                                                  const r = await publishMiningPromptCandidate(linkedCandidate.key)
+                                                  setGateBusy(false)
+                                                  if (!r.ok) {
+                                                    window.alert(r.error.message)
+                                                    return
+                                                  }
+                                                  setLinkedCandidate(r.data.candidate)
+                                                })()
+                                              }}
+                                              className="rounded border border-emerald-400/30 bg-emerald-500/15 px-2 py-1 text-[10px] text-emerald-100 hover:bg-emerald-500/25 disabled:opacity-40"
+                                            >
+                                              发布
+                                            </button>
+                                          ) : null}
+                                          {linkedCandidate.status !== 'archived' ? (
+                                            <button
+                                              type="button"
+                                              disabled={gateBusy}
+                                              onClick={() => {
+                                                if (!window.confirm('确定归档该候选？')) return
+                                                setGateBusy(true)
+                                                void (async () => {
+                                                  const r = await archiveMiningPromptCandidate(linkedCandidate.key)
+                                                  setGateBusy(false)
+                                                  if (!r.ok) {
+                                                    window.alert(r.error.message)
+                                                    return
+                                                  }
+                                                  setLinkedCandidate(r.data.candidate)
+                                                })()
+                                              }}
+                                              className="rounded border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-white/70 hover:bg-white/10 disabled:opacity-40"
+                                            >
+                                              归档
+                                            </button>
+                                          ) : null}
+                                          {linkedCandidate.status === 'published' ? (
+                                            <>
+                                              <div className="w-full basis-full rounded border border-amber-500/20 bg-amber-950/15 px-2 py-1 text-[9px] leading-relaxed text-amber-100/90">
+                                                该操作只会生成新的 MiningPreset 草案，不会自动替换当前已启用的挖矿工艺。
+                                              </div>
+                                              <button
+                                                ref={presetDraftBtnRef}
+                                                type="button"
+                                                disabled={miningPresetDraftBusy}
+                                                onClick={() => {
+                                                  setMiningPresetDraftBusy(true)
+                                                  void (async () => {
+                                                    const r = await createMiningPresetDraftFromCandidate(
+                                                      linkedCandidate.key,
+                                                    )
+                                                    setMiningPresetDraftBusy(false)
+                                                    if (!r.ok) {
+                                                      window.alert(`生成失败：${r.error.code}: ${r.error.message}`)
+                                                      return
+                                                    }
+                                                    const p = r.data.createdMiningPreset
+                                                    await refreshMiningPresetsAll()
+                                                    window.alert(
+                                                      `${r.data.message}\n\n新草案 key：${p.key}\n名称：${p.name}\nenabled=${p.enabled}（请到挖矿模板库审阅后再手动启用）`,
+                                                    )
+                                                  })()
+                                                }}
+                                                className="rounded border border-amber-400/35 bg-amber-500/15 px-2 py-1 text-[10px] text-amber-50 hover:bg-amber-500/25 disabled:opacity-40"
+                                              >
+                                                {miningPresetDraftBusy ? '生成中…' : '生成 MiningPreset 草案'}
+                                              </button>
+                                              {props.onOpenMiningPresets ? (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => props.onOpenMiningPresets?.()}
+                                                  className="rounded border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-white/70 hover:bg-white/10"
+                                                >
+                                                  挖矿模板库
+                                                </button>
+                                              ) : null}
+                                            </>
+                                          ) : null}
+                                          {props.onOpenMiningPromptCandidates ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => props.onOpenMiningPromptCandidates?.()}
+                                              className="rounded border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-white/70 hover:bg-white/10"
+                                            >
+                                              打开候选管理页
+                                            </button>
+                                          ) : null}
+                                          {props.onOpenEvaluationBenchmarkSets ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => props.onOpenEvaluationBenchmarkSets?.()}
+                                              className="rounded border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-white/70 hover:bg-white/10"
+                                            >
+                                              评测基准
+                                            </button>
+                                          ) : null}
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <div className="mt-2 text-[10px] text-white/40">
+                                        本任务尚未关联已保存候选（保存后会记住到本机 localStorage）。
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              ) : null}
                             </div>
                           </div>
                         ) : null}

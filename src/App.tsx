@@ -13,6 +13,11 @@ import { DimensionRefinementPage } from './pages/DimensionRefinementPage'
 import { MiningTasksPage } from './pages/MiningTasksPage'
 import { MiningPresetsPage } from './pages/MiningPresetsPage'
 import { SmeltPromptProfilesPage } from './pages/SmeltPromptProfilesPage'
+import { ContentDimensionSchemasPage } from './pages/ContentDimensionSchemasPage'
+import { MiningPromptRefinementProfilesPage } from './pages/MiningPromptRefinementProfilesPage'
+import { MiningPromptCandidatesPage } from './pages/MiningPromptCandidatesPage'
+import { EvaluationBenchmarkSetsPage } from './pages/EvaluationBenchmarkSetsPage'
+import { CorpusSourcesPage } from './pages/CorpusSourcesPage'
 import {
   isRawMineArchivesPath,
   parseRawMineArchiveIdFromPathname,
@@ -111,9 +116,35 @@ export default function App() {
             description: 'MiningPreset：定时研究用挖矿 prompt 真源（服务端 JSON + 内置）',
           },
           {
+            id: 'corpusSources',
+            label: '语料来源',
+            description:
+              'CorpusSource：原矿从哪个本地目录来（glob / 上限）；已发布来源可在定时研究中显式检索后勾选进入熔矿',
+          },
+          {
             id: 'smeltPromptProfiles',
             label: '熔炼 Prompt',
             description: 'SmeltPromptProfile：原矿 → 熔炼草案的配方与 analysisLayer 口径',
+          },
+          {
+            id: 'contentDimensionSchemas',
+            label: '内容维度 Schema',
+            description: 'ContentDimensionSchema：内容分析坐标系（扫描角度与引导问题）',
+          },
+          {
+            id: 'miningPromptRefinementProfiles',
+            label: '挖矿 Prompt 反推',
+            description: 'MiningPromptRefinementProfile：熔炼结果 → 候选挖矿 Prompt 的工艺（不自动写回 MiningPreset）',
+          },
+          {
+            id: 'miningPromptCandidates',
+            label: '挖矿 Prompt 候选',
+            description: 'MiningPromptCandidate：反推结果保存的候选资产，可评测与发布门（不自动替换 MiningPreset）',
+          },
+          {
+            id: 'evaluationBenchmarkSets',
+            label: '评测基准',
+            description: 'EvaluationBenchmarkSet：固定 smelt 样本集 + 最小评测说明',
           },
           {
             id: 'rawMineArchives',
@@ -246,6 +277,12 @@ export default function App() {
           active === 'research' ||
           active === 'rawMineArchives' ||
           active === 'miningPresets' ||
+          active === 'smeltPromptProfiles' ||
+          active === 'contentDimensionSchemas' ||
+          active === 'miningPromptRefinementProfiles' ||
+          active === 'miningPromptCandidates' ||
+          active === 'evaluationBenchmarkSets' ||
+          active === 'corpusSources' ||
           active === 'researchTopicCandidates' ||
           active === 'assets'
             ? 'max-w-screen-2xl px-4'
@@ -282,10 +319,42 @@ export default function App() {
           <MiningPresetsPage
             onBackToForge={() => setActive('forge')}
             onOpenResearch={() => setActive('research')}
+            onOpenCorpusSources={() => setActive('corpusSources')}
+          />
+        )}
+        {active === 'corpusSources' && (
+          <CorpusSourcesPage
+            onBackToForge={() => setActive('forge')}
+            onOpenResearch={() => setActive('research')}
           />
         )}
         {active === 'smeltPromptProfiles' && (
           <SmeltPromptProfilesPage
+            onBackToForge={() => setActive('forge')}
+            onOpenResearch={() => setActive('research')}
+          />
+        )}
+        {active === 'contentDimensionSchemas' && (
+          <ContentDimensionSchemasPage
+            onBackToForge={() => setActive('forge')}
+            onOpenResearch={() => setActive('research')}
+          />
+        )}
+        {active === 'miningPromptRefinementProfiles' && (
+          <MiningPromptRefinementProfilesPage
+            onBackToForge={() => setActive('forge')}
+            onOpenResearch={() => setActive('research')}
+          />
+        )}
+        {active === 'miningPromptCandidates' && (
+          <MiningPromptCandidatesPage
+            onBackToForge={() => setActive('forge')}
+            onOpenResearch={() => setActive('research')}
+            onOpenMiningPresets={() => setActive('miningPresets')}
+          />
+        )}
+        {active === 'evaluationBenchmarkSets' && (
+          <EvaluationBenchmarkSetsPage
             onBackToForge={() => setActive('forge')}
             onOpenResearch={() => setActive('research')}
           />
@@ -314,6 +383,11 @@ export default function App() {
             onOpenAssets={() => setActive('assets')}
             onOpenMiningPresets={() => setActive('miningPresets')}
             onOpenSmeltPromptProfiles={() => setActive('smeltPromptProfiles')}
+            onOpenContentDimensionSchemas={() => setActive('contentDimensionSchemas')}
+            onOpenMiningPromptRefinementProfiles={() => setActive('miningPromptRefinementProfiles')}
+            onOpenMiningPromptCandidates={() => setActive('miningPromptCandidates')}
+            onOpenEvaluationBenchmarkSets={() => setActive('evaluationBenchmarkSets')}
+            onOpenCorpusSources={() => setActive('corpusSources')}
             onOpenDimensionRefinement={() => setActive('dimensionRefinement')}
             onOpenResearchTopicCandidates={() => setActive('researchTopicCandidates')}
             onOpenRawMineArchives={() => goNav('rawMineArchives')}

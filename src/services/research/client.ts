@@ -4,10 +4,25 @@ import type {
   RawMineArchiveStatus,
 } from '../../domain/models'
 import type {
+  ContentDimensionSchema,
+  ContentDimensionSchemaSnapshot,
+} from '../../domain/contentDimensionSchema'
+import type {
+  MiningPromptRefinementProfile,
+  MiningPromptRefinementResult,
+} from '../../domain/miningPromptRefinementProfile'
+import type { EvaluationBenchmarkSet } from '../../domain/evaluationBenchmarkSet'
+import type { MiningPromptCandidate } from '../../domain/miningPromptCandidate'
+import type { MiningPromptBenchmarkRun } from '../../domain/miningPromptBenchmarkRun'
+import type {
+  MiningPromptMutation,
   SmeltAnalysisLayer,
   SmeltPromptProfile,
   SmeltPromptProfileSnapshot,
 } from '../../domain/smeltPromptProfile'
+import type { CorpusQueryItem, CorpusSource } from '../../domain/corpusSource'
+
+export type { CorpusQueryItem, CorpusSource } from '../../domain/corpusSource'
 
 export type ApiError = { code: string; message: string; details?: unknown }
 
@@ -69,6 +84,11 @@ export type MiningPreset = {
   defaultCron: string
   defaultTimezone: string
   enabled: boolean
+  /** 可选：默认从哪个已发布 CorpusSource 取原矿（定时研究页可一键检索） */
+  defaultCorpusSourceKey?: string
+  /** 由已发布 MiningPromptCandidate 回流生成草案时写入，用于可追溯匹配 */
+  sourceMiningPromptCandidateKey?: string
+  sourceMiningPromptCandidateName?: string
   createdAt: string
   updatedAt: string
   origin: 'builtin' | 'user'
@@ -113,7 +133,10 @@ export async function getMiningPreset(key: string): Promise<ApiResp<{ preset: Mi
 }
 
 export async function createMiningPreset(
-  body: Pick<MiningPreset, 'key' | 'name' | 'description' | 'prompt' | 'defaultCron' | 'defaultTimezone' | 'enabled'>,
+  body: Pick<
+    MiningPreset,
+    'key' | 'name' | 'description' | 'prompt' | 'defaultCron' | 'defaultTimezone' | 'enabled'
+  > & { defaultCorpusSourceKey?: string },
 ): Promise<ApiResp<{ preset: MiningPreset }>> {
   return requestJson('/api/research/mining-presets', {
     method: 'POST',
@@ -125,7 +148,10 @@ export async function createMiningPreset(
 export async function updateMiningPreset(
   key: string,
   body: Partial<
-    Pick<MiningPreset, 'name' | 'description' | 'prompt' | 'defaultCron' | 'defaultTimezone' | 'enabled'>
+    Pick<
+      MiningPreset,
+      'name' | 'description' | 'prompt' | 'defaultCron' | 'defaultTimezone' | 'enabled' | 'defaultCorpusSourceKey'
+    >
   >,
 ): Promise<ApiResp<{ preset: MiningPreset }>> {
   return requestJson(`/api/research/mining-presets/${encodeURIComponent(key)}`, {
@@ -255,6 +281,15 @@ export type SmeltResolvedFile = {
   contentLength: number
 }
 
+/** 熔矿 / 熔炼响应中语料使用回溯（字段均可选以保持兼容） */
+export type SmeltCorpusSourceSummary = {
+  corpusSourceKey: string
+  corpusSourceName?: string
+  selectedCorpusFileCount: number
+  /** 相对语料根的路径预览，通常最多 5 条 */
+  selectedCorpusRelativePathsPreview?: string[]
+}
+
 export type SmeltDraftsResult = {
   jobId: string
   selectedCount: number
@@ -267,16 +302,23 @@ export type SmeltDraftsResult = {
   message: string
   folderSource?: string
   folderIsFallback?: boolean
+  corpusSourceSummary?: SmeltCorpusSourceSummary
+}
+
+/** 熔矿 / 熔炼：远端 fileId + 可选语料相对路径（服务端会再次读盘） */
+export type SmeltInputPayload = {
+  selectedFileIds?: string[]
+  selectedCorpus?: { corpusSourceKey: string; relativePaths: string[] }
 }
 
 export async function postSmeltDrafts(
   jobId: string,
-  selectedFileIds: string[],
+  payload: SmeltInputPayload,
 ): Promise<ApiResp<SmeltDraftsResult>> {
   return requestJson(`/api/research/jobs/${encodeURIComponent(jobId)}/smelt-drafts`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ selectedFileIds }),
+    body: JSON.stringify(payload),
   })
 }
 
@@ -290,19 +332,114 @@ export type SmeltExecutionResult = {
   promptGapHints: string[]
   nextMiningQuestions: string[]
   smeltMarkdown: string
+  /** 相对当前内容维度 schema，本轮仍看不清或证据不足的维度（可能为空数组） */
+  dimensionCoverageGaps?: string[]
+  /** 下一轮挖矿 prompt 的候选改进方向（可能省略） */
+  miningPromptMutations?: MiningPromptMutation
   smeltPromptProfileKey: string
   smeltPromptProfileName: string
   smeltPromptProfileVersion: number
   smeltAnalysisLayer: SmeltAnalysisLayer
   smeltPromptProfileSnapshot?: SmeltPromptProfileSnapshot
+  contentDimensionSchemaKey: string
+  contentDimensionSchemaName: string
+  contentDimensionSchemaVersion: number
+  contentDimensionSchemaSnapshot?: ContentDimensionSchemaSnapshot
   message: string
+  corpusSourceSummary?: SmeltCorpusSourceSummary
 }
 
 export async function postSmeltExecutions(
   jobId: string,
-  body: { selectedFileIds: string[]; smeltPromptProfileKey: string },
+  body: SmeltInputPayload & {
+    smeltPromptProfileKey: string
+    contentDimensionSchemaKey?: string
+  },
 ): Promise<ApiResp<SmeltExecutionResult>> {
   return requestJson(`/api/research/jobs/${encodeURIComponent(jobId)}/smelt-executions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function listCorpusSources(): Promise<ApiResp<{ items: CorpusSource[] }>> {
+  return requestJson('/api/research/corpus-sources')
+}
+
+export async function getCorpusSource(key: string): Promise<ApiResp<{ corpusSource: CorpusSource }>> {
+  return requestJson(`/api/research/corpus-sources/${encodeURIComponent(key)}`)
+}
+
+export type CorpusSourceCreateBody = Pick<
+  CorpusSource,
+  'key' | 'name' | 'kind' | 'rootPath' | 'status' | 'version'
+> & {
+  description?: string
+  includeGlobs?: string[]
+  excludeGlobs?: string[]
+  maxFiles?: number
+}
+
+export async function createCorpusSource(
+  body: CorpusSourceCreateBody,
+): Promise<ApiResp<{ corpusSource: CorpusSource }>> {
+  return requestJson('/api/research/corpus-sources', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function updateCorpusSource(
+  key: string,
+  body: Partial<
+    Pick<CorpusSource, 'name' | 'description' | 'rootPath' | 'status' | 'version'> & {
+      includeGlobs?: string[]
+      excludeGlobs?: string[]
+      maxFiles?: number
+    }
+  >,
+): Promise<ApiResp<{ corpusSource: CorpusSource }>> {
+  return requestJson(`/api/research/corpus-sources/${encodeURIComponent(key)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function deleteCorpusSource(key: string): Promise<ApiResp<{ key: string }>> {
+  return requestJson(`/api/research/corpus-sources/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function duplicateCorpusSource(key: string): Promise<ApiResp<{ corpusSource: CorpusSource }>> {
+  return requestJson(`/api/research/corpus-sources/${encodeURIComponent(key)}/duplicate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+}
+
+export async function queryCorpusSource(
+  key: string,
+  body: { query: string; limit?: number },
+): Promise<ApiResp<{ items: CorpusQueryItem[] }>> {
+  return requestJson(`/api/research/corpus-sources/${encodeURIComponent(key)}/query`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+/** POST /api/research/mining-prompt-refinements — 熔炼结果 → 候选挖矿 Prompt（显式一步） */
+export async function postMiningPromptRefinement(body: {
+  refinementProfileKey: string
+  jobId?: string
+  smeltExecution: SmeltExecutionResult
+}): Promise<ApiResp<MiningPromptRefinementResult>> {
+  return requestJson('/api/research/mining-prompt-refinements', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
@@ -352,6 +489,98 @@ export async function duplicateSmeltPromptProfile(
   })
 }
 
+export async function listContentDimensionSchemas(): Promise<ApiResp<{ items: ContentDimensionSchema[] }>> {
+  return requestJson('/api/research/content-dimension-schemas')
+}
+
+export async function getContentDimensionSchema(
+  key: string,
+): Promise<ApiResp<{ schema: ContentDimensionSchema }>> {
+  return requestJson(`/api/research/content-dimension-schemas/${encodeURIComponent(key)}`)
+}
+
+export async function createContentDimensionSchema(
+  body: Omit<ContentDimensionSchema, 'id' | 'origin' | 'createdAt' | 'updatedAt'>,
+): Promise<ApiResp<{ schema: ContentDimensionSchema }>> {
+  return requestJson('/api/research/content-dimension-schemas', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function updateContentDimensionSchema(
+  key: string,
+  body: Partial<Omit<ContentDimensionSchema, 'id' | 'key' | 'origin' | 'createdAt' | 'updatedAt'>>,
+): Promise<ApiResp<{ schema: ContentDimensionSchema }>> {
+  return requestJson(`/api/research/content-dimension-schemas/${encodeURIComponent(key)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function deleteContentDimensionSchema(key: string): Promise<ApiResp<{ key: string }>> {
+  return requestJson(`/api/research/content-dimension-schemas/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function duplicateContentDimensionSchema(
+  key: string,
+): Promise<ApiResp<{ schema: ContentDimensionSchema }>> {
+  return requestJson(`/api/research/content-dimension-schemas/${encodeURIComponent(key)}/duplicate`, {
+    method: 'POST',
+  })
+}
+
+export async function listMiningPromptRefinementProfiles(): Promise<
+  ApiResp<{ items: MiningPromptRefinementProfile[] }>
+> {
+  return requestJson('/api/research/mining-prompt-refinement-profiles')
+}
+
+export async function getMiningPromptRefinementProfile(
+  key: string,
+): Promise<ApiResp<{ profile: MiningPromptRefinementProfile }>> {
+  return requestJson(`/api/research/mining-prompt-refinement-profiles/${encodeURIComponent(key)}`)
+}
+
+export async function createMiningPromptRefinementProfile(
+  body: Omit<MiningPromptRefinementProfile, 'id' | 'origin' | 'createdAt' | 'updatedAt'>,
+): Promise<ApiResp<{ profile: MiningPromptRefinementProfile }>> {
+  return requestJson('/api/research/mining-prompt-refinement-profiles', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function updateMiningPromptRefinementProfile(
+  key: string,
+  body: Partial<Omit<MiningPromptRefinementProfile, 'id' | 'key' | 'origin' | 'createdAt' | 'updatedAt'>>,
+): Promise<ApiResp<{ profile: MiningPromptRefinementProfile }>> {
+  return requestJson(`/api/research/mining-prompt-refinement-profiles/${encodeURIComponent(key)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function deleteMiningPromptRefinementProfile(key: string): Promise<ApiResp<{ key: string }>> {
+  return requestJson(`/api/research/mining-prompt-refinement-profiles/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function duplicateMiningPromptRefinementProfile(
+  key: string,
+): Promise<ApiResp<{ profile: MiningPromptRefinementProfile }>> {
+  return requestJson(`/api/research/mining-prompt-refinement-profiles/${encodeURIComponent(key)}/duplicate`, {
+    method: 'POST',
+  })
+}
+
 export async function deleteJob(id: string): Promise<ApiResp<{ job: ResearchJob }>> {
   return requestJson(`/api/research/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
@@ -394,5 +623,193 @@ export async function updateRawMineArchive(
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(patch),
   })
+}
+
+export async function listEvaluationBenchmarkSets(): Promise<ApiResp<{ items: EvaluationBenchmarkSet[] }>> {
+  return requestJson('/api/research/evaluation-benchmark-sets')
+}
+
+export async function getEvaluationBenchmarkSet(
+  key: string,
+): Promise<ApiResp<{ benchmarkSet: EvaluationBenchmarkSet }>> {
+  return requestJson(`/api/research/evaluation-benchmark-sets/${encodeURIComponent(key)}`)
+}
+
+export async function createEvaluationBenchmarkSet(
+  body: Omit<EvaluationBenchmarkSet, 'id' | 'origin' | 'createdAt' | 'updatedAt'>,
+): Promise<ApiResp<{ benchmarkSet: EvaluationBenchmarkSet }>> {
+  return requestJson('/api/research/evaluation-benchmark-sets', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function updateEvaluationBenchmarkSet(
+  key: string,
+  body: Partial<Omit<EvaluationBenchmarkSet, 'id' | 'key' | 'origin' | 'createdAt' | 'updatedAt'>>,
+): Promise<ApiResp<{ benchmarkSet: EvaluationBenchmarkSet }>> {
+  return requestJson(`/api/research/evaluation-benchmark-sets/${encodeURIComponent(key)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function deleteEvaluationBenchmarkSet(key: string): Promise<ApiResp<{ key: string }>> {
+  return requestJson(`/api/research/evaluation-benchmark-sets/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function duplicateEvaluationBenchmarkSet(
+  key: string,
+): Promise<ApiResp<{ benchmarkSet: EvaluationBenchmarkSet }>> {
+  return requestJson(`/api/research/evaluation-benchmark-sets/${encodeURIComponent(key)}/duplicate`, {
+    method: 'POST',
+  })
+}
+
+export type CreateMiningPromptCandidateBody = {
+  key?: string
+  name: string
+  description?: string
+  candidateMiningPromptMarkdown: string
+  refinementMarkdown?: string
+  dimensionsToAdd?: string[]
+  anglesToStrengthen?: string[]
+  questionsToRemove?: string[]
+  retrievalHints?: string[]
+  sourceRefinementProfileKey?: string
+  sourceRefinementProfileVersion?: number
+  sourceSmeltPromptProfileKey?: string
+  sourceSmeltPromptProfileVersion?: number
+  sourceContentDimensionSchemaKey?: string
+  sourceContentDimensionSchemaVersion?: number
+}
+
+export async function listMiningPromptCandidates(): Promise<ApiResp<{ items: MiningPromptCandidate[] }>> {
+  return requestJson('/api/research/mining-prompt-candidates')
+}
+
+export async function getMiningPromptCandidate(
+  key: string,
+): Promise<ApiResp<{ candidate: MiningPromptCandidate }>> {
+  return requestJson(`/api/research/mining-prompt-candidates/${encodeURIComponent(key)}`)
+}
+
+export async function createMiningPromptCandidate(
+  body: CreateMiningPromptCandidateBody,
+): Promise<ApiResp<{ candidate: MiningPromptCandidate }>> {
+  return requestJson('/api/research/mining-prompt-candidates', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function updateMiningPromptCandidate(
+  key: string,
+  body: Partial<
+    Omit<
+      MiningPromptCandidate,
+      'id' | 'key' | 'status' | 'origin' | 'createdAt' | 'updatedAt' | 'latestBenchmarkRunId' | 'latestBenchmarkSummary'
+    >
+  >,
+): Promise<ApiResp<{ candidate: MiningPromptCandidate }>> {
+  return requestJson(`/api/research/mining-prompt-candidates/${encodeURIComponent(key)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function deleteMiningPromptCandidate(key: string): Promise<ApiResp<{ key: string }>> {
+  return requestJson(`/api/research/mining-prompt-candidates/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function duplicateMiningPromptCandidate(
+  key: string,
+): Promise<ApiResp<{ candidate: MiningPromptCandidate }>> {
+  return requestJson(`/api/research/mining-prompt-candidates/${encodeURIComponent(key)}/duplicate`, {
+    method: 'POST',
+  })
+}
+
+export async function markMiningPromptCandidateAsCandidate(
+  key: string,
+): Promise<ApiResp<{ candidate: MiningPromptCandidate }>> {
+  return requestJson(`/api/research/mining-prompt-candidates/${encodeURIComponent(key)}/mark-candidate`, {
+    method: 'POST',
+  })
+}
+
+export async function publishMiningPromptCandidate(
+  key: string,
+): Promise<ApiResp<{ candidate: MiningPromptCandidate }>> {
+  return requestJson(`/api/research/mining-prompt-candidates/${encodeURIComponent(key)}/publish`, {
+    method: 'POST',
+  })
+}
+
+export async function archiveMiningPromptCandidate(
+  key: string,
+): Promise<ApiResp<{ candidate: MiningPromptCandidate }>> {
+  return requestJson(`/api/research/mining-prompt-candidates/${encodeURIComponent(key)}/archive`, {
+    method: 'POST',
+  })
+}
+
+export type CreateMiningPresetDraftFromCandidateBody = {
+  baseMiningPresetKey?: string
+}
+
+export type CreatedMiningPresetDraftSummary = {
+  key: string
+  name: string
+  /** 与真实模型一致；false 表示未启用，不会出现在默认可选 preset 列表 */
+  enabled: boolean
+  /** 语义标签：未启用的自建草案（MiningPreset 本身无独立 status 字段） */
+  status: 'draft'
+}
+
+export async function createMiningPresetDraftFromCandidate(
+  candidateKey: string,
+  body?: CreateMiningPresetDraftFromCandidateBody,
+): Promise<ApiResp<{ message: string; createdMiningPreset: CreatedMiningPresetDraftSummary }>> {
+  return requestJson(
+    `/api/research/mining-prompt-candidates/${encodeURIComponent(candidateKey)}/create-mining-preset-draft`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    },
+  )
+}
+
+export async function postMiningPromptBenchmarkRun(body: {
+  candidateKey: string
+  benchmarkSetKey: string
+}): Promise<ApiResp<{ run: MiningPromptBenchmarkRun; candidate: MiningPromptCandidate }>> {
+  return requestJson('/api/research/mining-prompt-benchmark-runs', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export async function listMiningPromptBenchmarkRuns(
+  candidateKey?: string,
+): Promise<ApiResp<{ items: MiningPromptBenchmarkRun[] }>> {
+  const q = candidateKey ? `?candidateKey=${encodeURIComponent(candidateKey)}` : ''
+  return requestJson(`/api/research/mining-prompt-benchmark-runs${q}`)
+}
+
+export async function getMiningPromptBenchmarkRun(
+  id: string,
+): Promise<ApiResp<{ run: MiningPromptBenchmarkRun }>> {
+  return requestJson(`/api/research/mining-prompt-benchmark-runs/${encodeURIComponent(id)}`)
 }
 

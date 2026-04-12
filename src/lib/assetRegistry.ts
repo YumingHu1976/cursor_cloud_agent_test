@@ -31,6 +31,11 @@ export type AssetCountKind =
   | 'external-research'
   | 'mining-presets-api'
   | 'smelt-prompt-profiles-api'
+  | 'content-dimension-schemas-api'
+  | 'mining-prompt-refinement-profiles-api'
+  | 'mining-prompt-candidates-api'
+  | 'evaluation-benchmark-sets-api'
+  | 'corpus-sources-api'
   | 'raw-mine-archives-api'
 
 export type AssetRegistryEntry = {
@@ -288,6 +293,76 @@ export const ASSET_REGISTRY: AssetRegistryEntry[] = [
       '定义「原矿 → 熔炼草案」的分析工艺：分析层级（analysisLayer）、输出结构（JSON 字段）、聚焦与禁止维度；定时研究仅可选用已发布（published）配方；熔炼结果记录配方 key / name / version / 层级及轻量 snapshot',
     closure: '是',
     countKind: 'smelt-prompt-profiles-api',
+  },
+  {
+    id: 'content_dimension_schema',
+    name: 'ContentDimensionSchema',
+    category: '内容分析',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: 'server/data/contentDimensionSchemas.json + builtinContentDimensionSchemas.mjs（内置）',
+    navTarget: 'contentDimensionSchemas',
+    entryLabel: '内容维度 Schema',
+    purpose:
+      '内容分析维度资产：规定每轮内容向熔炼优先扫描哪些角度、哪些维度必看、各维度下的引导问题；与 SmeltPromptProfile 配合稳定「原矿→熔炼草案」的扫描口径，结果记录所用 schema 的 key / name / version 及维度轻量快照；不替代 Prompt、不做自动评测或自动优化',
+    closure: '是',
+    countKind: 'content-dimension-schemas-api',
+  },
+  {
+    id: 'mining_prompt_refinement_profile',
+    name: 'MiningPromptRefinementProfile',
+    category: '反推工艺',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: 'server/data/miningPromptRefinementProfiles.json + builtinMiningPromptRefinementProfiles.mjs（内置）',
+    navTarget: 'miningPromptRefinementProfiles',
+    entryLabel: '挖矿 Prompt 反推',
+    purpose:
+      '反推工艺资产：根据一次熔炼结果（含 Phase B 缺口与 mutations）显式生成「候选」下一轮内容向挖矿 Prompt 与结构化改进方向；不自动替换 MiningPreset、不自动发布；仅已发布工艺可在定时研究页对当次 smelt 结果执行',
+    closure: '是',
+    countKind: 'mining-prompt-refinement-profiles-api',
+  },
+  {
+    id: 'mining_prompt_candidate',
+    name: 'MiningPromptCandidate',
+    category: '反推产物',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: 'server/data/miningPromptCandidates.json',
+    navTarget: 'miningPromptCandidates',
+    entryLabel: '挖矿 Prompt 候选',
+    purpose:
+      '由一次反推结果保存而来的候选挖矿 Prompt 资产，可进入 candidate/published 状态流转，但不会自动替换当前 MiningPreset。',
+    closure: '是',
+    countKind: 'mining-prompt-candidates-api',
+  },
+  {
+    id: 'evaluation_benchmark_set',
+    name: 'EvaluationBenchmarkSet',
+    category: '评测基准',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: 'server/data/evaluationBenchmarkSets.json + builtinEvaluationBenchmarkSets.mjs（内置）',
+    navTarget: 'evaluationBenchmarkSets',
+    entryLabel: '评测基准',
+    purpose:
+      '用于评估候选挖矿 Prompt 质量的固定样本集资产，帮助发布前做最小一致性检查。',
+    closure: '是',
+    countKind: 'evaluation-benchmark-sets-api',
+  },
+  {
+    id: 'corpus_source',
+    name: 'CorpusSource',
+    category: '原矿供给',
+    tier: 'formal',
+    tierLabel: '正式',
+    storageLocation: 'server/data/corpusSources.json',
+    navTarget: 'corpusSources',
+    entryLabel: '语料来源',
+    purpose:
+      '原矿供给来源资产：声明从哪个本地目录按 glob 读取语料；不等于 prompt、不等于熔炼结果。定时研究可显式检索后勾选进入熔矿。',
+    closure: '是',
+    countKind: 'corpus-sources-api',
   },
   {
     id: 'raw_mine_archive',

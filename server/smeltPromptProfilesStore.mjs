@@ -77,6 +77,8 @@ function normalizeOutputSchema(raw) {
     commonPatterns: d.commonPatterns === 'string[]' ? 'string[]' : 'string[]',
     promptGapHints: d.promptGapHints === 'string[]' ? 'string[]' : 'string[]',
     nextMiningQuestions: d.nextMiningQuestions === 'string[]' ? 'string[]' : 'string[]',
+    ...(d.dimensionCoverageGaps === 'string[]' ? { dimensionCoverageGaps: 'string[]' } : {}),
+    ...(d.miningPromptMutations === 'object' ? { miningPromptMutations: 'object' } : {}),
   }
 }
 

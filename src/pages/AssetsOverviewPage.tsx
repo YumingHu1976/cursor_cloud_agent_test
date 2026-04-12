@@ -15,7 +15,17 @@ import {
   formatCountForEntry,
   summarizeRegistryCounts,
 } from '../lib/readAssetOverviewCounts'
-import { listJobs, listMiningPresets, listRawMineArchives, listSmeltPromptProfiles } from '../services/research/client'
+import {
+  listContentDimensionSchemas,
+  listCorpusSources,
+  listEvaluationBenchmarkSets,
+  listMiningPromptCandidates,
+  listMiningPromptRefinementProfiles,
+  listJobs,
+  listMiningPresets,
+  listRawMineArchives,
+  listSmeltPromptProfiles,
+} from '../services/research/client'
 import type { MiningPreset, ResearchJob } from '../services/research/client'
 
 function tierBadgeClass(tier: string) {
@@ -70,6 +80,16 @@ export function AssetsOverviewPage(props: {
   const [rawMineErr, setRawMineErr] = useState(false)
   const [smeltProfileN, setSmeltProfileN] = useState<number | null>(null)
   const [smeltProfileErr, setSmeltProfileErr] = useState(false)
+  const [cdsSchemaN, setCdsSchemaN] = useState<number | null>(null)
+  const [cdsSchemaErr, setCdsSchemaErr] = useState(false)
+  const [refinementProfileN, setRefinementProfileN] = useState<number | null>(null)
+  const [refinementProfileErr, setRefinementProfileErr] = useState(false)
+  const [miningPromptCandidateN, setMiningPromptCandidateN] = useState<number | null>(null)
+  const [miningPromptCandidateErr, setMiningPromptCandidateErr] = useState(false)
+  const [evalBenchmarkN, setEvalBenchmarkN] = useState<number | null>(null)
+  const [evalBenchmarkErr, setEvalBenchmarkErr] = useState(false)
+  const [corpusSourceN, setCorpusSourceN] = useState<number | null>(null)
+  const [corpusSourceErr, setCorpusSourceErr] = useState(false)
   const [expandedInstance, setExpandedInstance] = useState<InstanceCatalogId | null>(null)
 
   const refreshLocal = useCallback(() => {
@@ -91,11 +111,16 @@ export function AssetsOverviewPage(props: {
   useEffect(() => {
     let cancelled = false
     ;(async () => {
-      const [r, m, raw, smelt] = await Promise.all([
+      const [r, m, raw, smelt, cds, ref, mpc, ebs, corp] = await Promise.all([
         listJobs(),
         listMiningPresets(),
         listRawMineArchives(),
         listSmeltPromptProfiles(),
+        listContentDimensionSchemas(),
+        listMiningPromptRefinementProfiles(),
+        listMiningPromptCandidates(),
+        listEvaluationBenchmarkSets(),
+        listCorpusSources(),
       ])
       if (cancelled) return
       if (r.ok) {
@@ -125,6 +150,41 @@ export function AssetsOverviewPage(props: {
       } else {
         setSmeltProfileN(null)
         setSmeltProfileErr(true)
+      }
+      if (cds.ok) {
+        setCdsSchemaN((cds.data.items || []).length)
+        setCdsSchemaErr(false)
+      } else {
+        setCdsSchemaN(null)
+        setCdsSchemaErr(true)
+      }
+      if (ref.ok) {
+        setRefinementProfileN((ref.data.items || []).length)
+        setRefinementProfileErr(false)
+      } else {
+        setRefinementProfileN(null)
+        setRefinementProfileErr(true)
+      }
+      if (mpc.ok) {
+        setMiningPromptCandidateN((mpc.data.items || []).length)
+        setMiningPromptCandidateErr(false)
+      } else {
+        setMiningPromptCandidateN(null)
+        setMiningPromptCandidateErr(true)
+      }
+      if (ebs.ok) {
+        setEvalBenchmarkN((ebs.data.items || []).length)
+        setEvalBenchmarkErr(false)
+      } else {
+        setEvalBenchmarkN(null)
+        setEvalBenchmarkErr(true)
+      }
+      if (corp.ok) {
+        setCorpusSourceN((corp.data.items || []).length)
+        setCorpusSourceErr(false)
+      } else {
+        setCorpusSourceN(null)
+        setCorpusSourceErr(true)
       }
     })()
     return () => {
@@ -177,6 +237,31 @@ export function AssetsOverviewPage(props: {
         else if (smeltProfileN == null) count = '加载中…'
         else count = String(smeltProfileN)
       }
+      if (e.id === 'content_dimension_schema') {
+        if (cdsSchemaErr) count = '（未能拉取）'
+        else if (cdsSchemaN == null) count = '加载中…'
+        else count = String(cdsSchemaN)
+      }
+      if (e.id === 'mining_prompt_refinement_profile') {
+        if (refinementProfileErr) count = '（未能拉取）'
+        else if (refinementProfileN == null) count = '加载中…'
+        else count = String(refinementProfileN)
+      }
+      if (e.id === 'mining_prompt_candidate') {
+        if (miningPromptCandidateErr) count = '（未能拉取）'
+        else if (miningPromptCandidateN == null) count = '加载中…'
+        else count = String(miningPromptCandidateN)
+      }
+      if (e.id === 'evaluation_benchmark_set') {
+        if (evalBenchmarkErr) count = '（未能拉取）'
+        else if (evalBenchmarkN == null) count = '加载中…'
+        else count = String(evalBenchmarkN)
+      }
+      if (e.id === 'corpus_source') {
+        if (corpusSourceErr) count = '（未能拉取）'
+        else if (corpusSourceN == null) count = '加载中…'
+        else count = String(corpusSourceN)
+      }
       return { entry: e, count }
     })
   }, [
@@ -189,6 +274,16 @@ export function AssetsOverviewPage(props: {
     rawMineErr,
     smeltProfileN,
     smeltProfileErr,
+    cdsSchemaN,
+    cdsSchemaErr,
+    refinementProfileN,
+    refinementProfileErr,
+    miningPromptCandidateN,
+    miningPromptCandidateErr,
+    evalBenchmarkN,
+    evalBenchmarkErr,
+    corpusSourceN,
+    corpusSourceErr,
   ])
 
   const summary = useMemo(() => summarizeRegistryCounts(ASSET_REGISTRY), [tick])
@@ -199,7 +294,14 @@ export function AssetsOverviewPage(props: {
         <div>
           <div className="text-lg font-semibold">系统沉淀资产总览</div>
           <div className="mt-1 text-sm text-white/60">
-            基于当前浏览器 localStorage 与（可选）研究任务接口的只读盘点；点击「进入」跳转到对应功能页。
+            基于当前浏览器 localStorage 与（可选）研究任务接口的只读盘点；点击「进入」跳转到对应功能页。研究侧已形成
+            <strong className="text-white/75"> 受控自进化工作流 </strong>
+            （工艺与数据来源资产化、显式熔炼/反推/候选治理），
+            <strong className="text-white/75"> 非全自动替换 MiningPreset </strong>。完整口径与操作步骤见仓库{' '}
+            <code className="rounded bg-black/40 px-1 font-mono text-xs text-teal-100/90">
+              docs/story-forge-evolution-workflow.md
+            </code>
+            。
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -225,14 +327,27 @@ export function AssetsOverviewPage(props: {
           <div className="min-w-0">
             <div className="text-sm font-semibold text-cyan-50">研究主链路（推荐）</div>
             <p className="mt-1 text-xs leading-relaxed text-white/55">
-              从「怎么挖」到「怎么熔」再到「沉淀候选」：
-              <span className="text-cyan-200/90"> MiningPreset</span>（挖矿）→
-              <span className="text-cyan-200/90"> 定时研究 / 远端原矿</span> →
-              <span className="text-cyan-200/90"> SmeltPromptProfile</span>（熔炼工艺）→
-              <span className="text-cyan-200/90"> 熔炼草案</span>（当次生成）→
-              <span className="text-white/60"> 候选资产</span> →
-              <span className="text-white/60"> 正式资产 / 治理沉淀</span>。
-              点击下方卡片进入各页。
+              主链路（逻辑顺序）：
+              <span className="text-teal-200/90"> CorpusSource</span>（语料来源，可选）→
+              <span className="text-cyan-200/90"> MiningPreset</span>（挖矿工艺）→
+              <span className="text-cyan-200/90"> 定时研究</span>
+              （远端原矿 ± 语料检索勾选，显式；合计 ≤20 条）→
+              <span className="text-cyan-200/90"> SmeltPromptProfile</span>（熔炼工艺）+
+              <span className="text-cyan-200/90"> ContentDimensionSchema</span>（内容维度）→
+              <span className="text-cyan-200/90"> 熔炼草案</span> →
+              <span className="text-white/60"> MiningPromptRefinementProfile</span>（反推）→
+              <span className="text-white/60"> MiningPromptCandidate</span> →
+              <span className="text-white/60"> EvaluationBenchmarkSet</span>（评测）→
+              <span className="text-white/60"> 已发布候选 → MiningPreset 草案（新 key，人工启用）</span>。
+              各步多为页面按钮触发，不会自动替换当前 MiningPreset。详情见{' '}
+              <code className="rounded bg-black/35 px-1 font-mono text-[10px] text-teal-100/85">
+                docs/story-forge-evolution-workflow.md
+              </code>
+              。点击下方卡片进入各页。
+            </p>
+            <p className="mt-2 text-[11px] leading-relaxed text-white/50">
+              「定时研究」页会根据当前链路进度给出<strong className="text-white/70">下一步建议</strong>
+              ，便于你顺着显式按钮继续；建议与跳转不会自动替换现有 MiningPreset。
             </p>
           </div>
         </div>
@@ -262,7 +377,8 @@ export function AssetsOverviewPage(props: {
               <div className="min-w-0 text-sm font-semibold text-cyan-50">定时研究</div>
             </div>
             <p className="mt-2 text-[11px] leading-relaxed text-cyan-100/70">
-              主实验：任务 / runs / 远端原矿；熔炼为显式三步（选原矿 → 选已发布熔炼 Prompt → 生成草案）
+              主实验：任务 / runs / 远端原矿与可选 CorpusSource 语料；熔炼为显式多步（选原矿 → 选已发布熔炼工艺与内容维度 →
+              熔矿 / 生成草案）；后续反推、候选与 benchmark 均为人工门控
             </p>
           </button>
           <button
@@ -306,6 +422,22 @@ export function AssetsOverviewPage(props: {
             </div>
             <p className="mt-2 text-[11px] leading-relaxed text-white/50">把原矿 / run 沉淀为候选资产</p>
           </button>
+        </div>
+        <div className="mt-3 rounded-lg border border-teal-500/25 bg-teal-950/20 px-3 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] leading-relaxed text-teal-100/85">
+              <span className="font-semibold text-teal-50/95">CorpusSource（语料来源）</span>：声明原矿从哪个
+              <strong className="text-white/80"> 服务端本地目录 </strong>
+              按 glob 读取；不等于 prompt、不等于熔炼结果。定时研究页可显式检索后勾选进入熔矿。
+            </p>
+            <button
+              type="button"
+              onClick={() => props.onNavigate('corpusSources')}
+              className="shrink-0 rounded-md border border-teal-400/35 bg-teal-500/15 px-2.5 py-1 text-[11px] font-semibold text-teal-50 hover:bg-teal-500/25"
+            >
+              管理语料来源
+            </button>
+          </div>
         </div>
       </section>
 
