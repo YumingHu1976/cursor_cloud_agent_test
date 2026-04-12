@@ -69,6 +69,8 @@ export type ResearchJobsWorkflowContext = {
   hasSmeltProfiles: boolean
   hasCdsSchemas: boolean
   hasRefinementProfiles: boolean
+  /** 任务已绑定 preset 且该 MiningPreset 的 prompt 非空（反推 H0 基线） */
+  refinementBaselineReady: boolean
   /** 是否可从本页打开挖矿模板库（导航能力） */
   hasOpenMiningPresets: boolean
   /**
@@ -149,18 +151,25 @@ export function deriveResearchJobsWorkflowSuggestion(ctx: ResearchJobsWorkflowCo
 
   if (!ctx.refinementOk) {
     const can =
-      !ctx.refinementBusy && ctx.hasRefinementProfiles && !!ctx.refinementProfileKey && ctx.smeltExecOk
+      !ctx.refinementBusy &&
+      ctx.hasRefinementProfiles &&
+      !!ctx.refinementProfileKey &&
+      ctx.smeltExecOk &&
+      ctx.refinementBaselineReady
     return {
       stepKey: 'run_refinement',
       title: '下一步建议：生成候选挖矿 Prompt',
-      description: '已有熔炼草案；可选择已发布反推工艺后执行反推，得到候选挖矿 Prompt 与结构化改进方向。',
+      description:
+        '已有熔炼草案；反推将基于当前任务的 MiningPreset 旧 prompt + 本次熔炼结果 + schema 做受控进化（非凭空重写）。请选择已发布反推工艺后执行。',
       actionLabel: '生成候选挖矿 Prompt',
       isAvailable: can,
-      blockedReason: !ctx.hasRefinementProfiles || !ctx.refinementProfileKey
-        ? '请先选择已发布的 MiningPromptRefinementProfile。'
-        : ctx.refinementBusy
-          ? '反推进行中…'
-          : undefined,
+      blockedReason: !ctx.refinementBaselineReady
+        ? '需要任务绑定 MiningPreset，且该工艺 prompt 非空（请到挖矿模板库补全）。'
+        : !ctx.hasRefinementProfiles || !ctx.refinementProfileKey
+          ? '请先选择已发布的 MiningPromptRefinementProfile。'
+          : ctx.refinementBusy
+            ? '反推进行中…'
+            : undefined,
       primaryAction: 'click_refinement',
     }
   }

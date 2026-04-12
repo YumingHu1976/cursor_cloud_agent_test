@@ -134,7 +134,8 @@ export default function App() {
           {
             id: 'miningPromptRefinementProfiles',
             label: '挖矿 Prompt 反推',
-            description: 'MiningPromptRefinementProfile：熔炼结果 → 候选挖矿 Prompt 的工艺（不自动写回 MiningPreset）',
+            description:
+              'MiningPromptRefinementProfile：旧 MiningPreset prompt + 熔炼结果 → 候选挖矿 Prompt（不自动写回 MiningPreset）',
           },
           {
             id: 'miningPromptCandidates',

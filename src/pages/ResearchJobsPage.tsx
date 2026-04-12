@@ -397,6 +397,8 @@ export function ResearchJobsPage(props: {
         hasSmeltProfiles: smeltProfiles.length > 0,
         hasCdsSchemas: cdsSchemas.length > 0,
         hasRefinementProfiles: refinementProfiles.length > 0,
+        refinementBaselineReady:
+          !!selected?.presetKey && !!String(selectedMiningPreset?.prompt || '').trim(),
         hasOpenMiningPresets: !!props.onOpenMiningPresets,
         publishedCandidateHasPresetDraft,
       }),
@@ -421,6 +423,8 @@ export function ResearchJobsPage(props: {
       smeltProfiles.length,
       cdsSchemas.length,
       refinementProfiles.length,
+      selected?.presetKey,
+      selectedMiningPreset?.prompt,
       props.onOpenMiningPresets,
       publishedCandidateHasPresetDraft,
     ],
@@ -2611,6 +2615,22 @@ export function ResearchJobsPage(props: {
                               <p className="mt-1 text-[10px] text-white/45">
                                 该结果为候选，不会自动替换当前 MiningPreset。
                               </p>
+                              {selected?.presetKey && selectedMiningPreset ? (
+                                <p className="mt-1 text-[10px] text-white/50">
+                                  本次反推基于当前挖矿工艺：
+                                  <span className="font-medium text-white/75">{selectedMiningPreset.name || selected.presetKey}</span>
+                                  <span className="font-mono text-white/55">（{selected.presetKey}）</span>
+                                  {!String(selectedMiningPreset.prompt || '').trim() ? (
+                                    <span className="ml-1 text-amber-200/90">
+                                      — 该工艺 prompt 为空，请先到挖矿模板库补全后再反推。
+                                    </span>
+                                  ) : null}
+                                </p>
+                              ) : selected ? (
+                                <p className="mt-1 text-[10px] text-amber-200/85">
+                                  当前任务未绑定 presetKey，无法确定反推基线；请编辑任务或新建时选择 MiningPreset。
+                                </p>
+                              ) : null}
                               <div className="mt-2 rounded-lg border border-lime-500/25 bg-lime-950/20 px-3 py-2">
                                 <div className="text-[10px] text-lime-100/90">
                                   当前反推工艺：
@@ -2661,21 +2681,35 @@ export function ResearchJobsPage(props: {
                                   disabled={
                                     refinementBusy ||
                                     !refinementProfileKey ||
-                                    refinementProfiles.length === 0
+                                    refinementProfiles.length === 0 ||
+                                    !selected?.presetKey ||
+                                    !String(selectedMiningPreset?.prompt || '').trim()
                                   }
                                   className={[
                                     'mt-2 w-full rounded-md px-3 py-2 text-xs font-semibold transition',
-                                    refinementBusy || !refinementProfileKey || refinementProfiles.length === 0
+                                    refinementBusy ||
+                                    !refinementProfileKey ||
+                                    refinementProfiles.length === 0 ||
+                                    !selected?.presetKey ||
+                                    !String(selectedMiningPreset?.prompt || '').trim()
                                       ? 'cursor-not-allowed border border-white/10 bg-white/5 text-white/35'
                                       : 'border border-lime-400/40 bg-lime-500/20 text-lime-50 hover:bg-lime-500/30',
                                   ].join(' ')}
                                   onClick={() => {
-                                    if (!selected || smeltExecPanel?.kind !== 'ok' || refinementBusy) return
+                                    if (
+                                      !selected ||
+                                      !selected.presetKey ||
+                                      !String(selectedMiningPreset?.prompt || '').trim() ||
+                                      smeltExecPanel?.kind !== 'ok' ||
+                                      refinementBusy
+                                    )
+                                      return
                                     setRefinementBusy(true)
                                     setRefinementPanel(null)
                                     void (async () => {
                                       const r = await postMiningPromptRefinement({
                                         refinementProfileKey,
+                                        currentMiningPresetKey: selected.presetKey,
                                         jobId: selected.id,
                                         smeltExecution: smeltExecPanel.data,
                                       })
@@ -2724,6 +2758,62 @@ export function ResearchJobsPage(props: {
                                     <span className="font-mono">{refinementPanel.data.refinementProfileKey}</span> · v
                                     {refinementPanel.data.refinementProfileVersion}
                                   </div>
+                                  {refinementPanel.data.sourceMiningPresetKey ? (
+                                    <div className="text-[10px] text-white/48">
+                                      反推基线 MiningPreset：{' '}
+                                      <span className="font-mono text-lime-200/85">
+                                        {refinementPanel.data.sourceMiningPresetKey}
+                                      </span>
+                                    </div>
+                                  ) : null}
+                                  {refinementPanel.data.promptDeltaSummary ? (
+                                    <div className="rounded-md border border-lime-500/20 bg-black/25 px-2 py-1.5 text-[10px] text-white/70">
+                                      <div className="font-semibold text-lime-100/90">相对旧版 Prompt 的改动摘要</div>
+                                      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                                        <span>
+                                          新增维度{' '}
+                                          <span className="tabular-nums text-white">
+                                            {refinementPanel.data.promptDeltaSummary.addedDimensions.length}
+                                          </span>
+                                        </span>
+                                        <span>
+                                          加强角度{' '}
+                                          <span className="tabular-nums text-white">
+                                            {refinementPanel.data.promptDeltaSummary.strengthenedAngles.length}
+                                          </span>
+                                        </span>
+                                        <span>
+                                          删除问题{' '}
+                                          <span className="tabular-nums text-white">
+                                            {refinementPanel.data.promptDeltaSummary.removedQuestions.length}
+                                          </span>
+                                        </span>
+                                        <span>
+                                          保留核心问题{' '}
+                                          <span className="tabular-nums text-white">
+                                            {refinementPanel.data.promptDeltaSummary.keptCoreQuestions.length}
+                                          </span>
+                                        </span>
+                                      </div>
+                                      {refinementPanel.data.promptDeltaSummary.whyThisMutation ? (
+                                        <p className="mt-1 text-[10px] leading-relaxed text-white/65">
+                                          {refinementPanel.data.promptDeltaSummary.whyThisMutation}
+                                        </p>
+                                      ) : null}
+                                      <details className="mt-1.5">
+                                        <summary className="cursor-pointer select-none text-[10px] text-lime-200/90">
+                                          展开完整 promptDeltaSummary
+                                        </summary>
+                                        <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded border border-white/10 bg-black/35 p-2 font-mono text-[9px] text-white/80">
+                                          {JSON.stringify(refinementPanel.data.promptDeltaSummary, null, 2)}
+                                        </pre>
+                                      </details>
+                                    </div>
+                                  ) : (
+                                    <div className="text-[10px] text-white/40">
+                                      本轮模型未返回 promptDeltaSummary（可选字段，不影响候选正文）。
+                                    </div>
+                                  )}
                                   <div>
                                     <div className="mb-0.5 text-[10px] font-semibold text-white/55">反推说明</div>
                                     <div className="mb-2 flex flex-wrap gap-2">

@@ -433,9 +433,11 @@ export async function queryCorpusSource(
   })
 }
 
-/** POST /api/research/mining-prompt-refinements — 熔炼结果 → 候选挖矿 Prompt（显式一步） */
+/** POST /api/research/mining-prompt-refinements — 旧 MiningPreset prompt + 熔炼结果 → 候选挖矿 Prompt（显式一步） */
 export async function postMiningPromptRefinement(body: {
   refinementProfileKey: string
+  /** 作为进化基线；服务端据此读取 MiningPreset.prompt 真源 */
+  currentMiningPresetKey: string
   jobId?: string
   smeltExecution: SmeltExecutionResult
 }): Promise<ApiResp<MiningPromptRefinementResult>> {

@@ -3,6 +3,15 @@ export type RefinementTargetDomain = 'content_analysis'
 
 export type MiningPromptRefinementProfileStatus = 'draft' | 'published'
 
+/** 相对旧版挖矿 prompt 的变异说明（模型可选返回；非字符级 diff） */
+export type PromptDeltaSummary = {
+  addedDimensions: string[]
+  strengthenedAngles: string[]
+  removedQuestions: string[]
+  keptCoreQuestions: string[]
+  whyThisMutation: string
+}
+
 /** 反推执行 JSON 输出形态（与协议一致） */
 export type MiningPromptRefinementOutputSchema = {
   refinementMarkdown: 'string'
@@ -11,6 +20,8 @@ export type MiningPromptRefinementOutputSchema = {
   anglesToStrengthen: 'string[]'
   questionsToRemove: 'string[]'
   retrievalHints: 'string[]'
+  /** 可选：与 promptDeltaSummary 对象对应，仅作文档/工艺编辑提示 */
+  promptDeltaSummary?: 'object'
 }
 
 /** 挖矿 Prompt 反推工艺资产（非 MiningPreset，不自动发布） */
@@ -38,6 +49,7 @@ export const MINING_REFINEMENT_DEFAULT_OUTPUT_SCHEMA: MiningPromptRefinementOutp
   anglesToStrengthen: 'string[]',
   questionsToRemove: 'string[]',
   retrievalHints: 'string[]',
+  promptDeltaSummary: 'object',
 }
 
 /** POST /api/research/mining-prompt-refinements 响应 */
@@ -48,9 +60,12 @@ export type MiningPromptRefinementResult = {
   anglesToStrengthen: string[]
   questionsToRemove: string[]
   retrievalHints: string[]
+  promptDeltaSummary?: PromptDeltaSummary
   refinementProfileKey: string
   refinementProfileName: string
   refinementProfileVersion: number
+  /** 本次作为进化基线的 MiningPreset */
+  sourceMiningPresetKey?: string
   sourceSmeltPromptProfileKey?: string
   sourceSmeltPromptProfileVersion?: number
   sourceContentDimensionSchemaKey?: string

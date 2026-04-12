@@ -540,14 +540,19 @@ export function registerResearchRoutes(app) {
   })
 
   /**
-   * 熔炼结果 → 候选挖矿 Prompt 反推（显式一步，不写回 MiningPreset）。
-   * POST body: { refinementProfileKey: string, smeltExecution: object, jobId?: string }
+   * 熔炼结果 + 当前 MiningPreset 旧 prompt → 候选挖矿 Prompt 反推（显式一步，不写回 MiningPreset）。
+   * POST body: { refinementProfileKey, currentMiningPresetKey, smeltExecution, jobId? }
+   * 旧版 prompt 以服务端根据 currentMiningPresetKey 读取的 MiningPreset.prompt 为准。
    */
   app.post('/api/research/mining-prompt-refinements', async (req, res) => {
     try {
       const refinementProfileKey = String(req.body?.refinementProfileKey || '').trim()
       if (!refinementProfileKey) {
         return bad(res, 400, 'invalid_body', 'refinementProfileKey 不能为空。')
+      }
+      const currentMiningPresetKey = String(req.body?.currentMiningPresetKey || '').trim()
+      if (!currentMiningPresetKey) {
+        return bad(res, 400, 'invalid_body', 'currentMiningPresetKey 不能为空（须指定作为进化基线的 MiningPreset）。')
       }
       const smeltExecution = req.body?.smeltExecution
       if (!smeltExecution || typeof smeltExecution !== 'object' || Array.isArray(smeltExecution)) {
@@ -562,11 +567,44 @@ export function registerResearchRoutes(app) {
         return bad(res, 400, 'refinement_profile_not_published', '该反推工艺为草稿，请先发布或换用已发布工艺。')
       }
 
+      const baselinePreset = await getMergedMiningPreset(currentMiningPresetKey)
+      if (!baselinePreset) {
+        return bad(res, 404, 'unknown_mining_preset', `未找到 MiningPreset：${currentMiningPresetKey}`)
+      }
+      const currentMiningPromptMarkdown = String(baselinePreset.prompt || '').trim()
+      if (!currentMiningPromptMarkdown) {
+        return bad(
+          res,
+          400,
+          'empty_baseline_prompt',
+          '该 MiningPreset 的 prompt 为空，无法作为反推基线；请先在挖矿模板库补全 prompt。',
+        )
+      }
+
+      let contentDimensionSchemaJson = '{}'
+      try {
+        const se = smeltExecution
+        if (se?.contentDimensionSchemaSnapshot && typeof se.contentDimensionSchemaSnapshot === 'object') {
+          contentDimensionSchemaJson = JSON.stringify(se.contentDimensionSchemaSnapshot)
+        } else {
+          contentDimensionSchemaJson = JSON.stringify({
+            key: se?.contentDimensionSchemaKey,
+            name: se?.contentDimensionSchemaName,
+            version: se?.contentDimensionSchemaVersion,
+          })
+        }
+      } catch {
+        contentDimensionSchemaJson = '{}'
+      }
+
       const jobId = String(req.body?.jobId || '').trim()
       const exec = await runMiningPromptRefinementProtocol({
         profile,
         smeltExecution,
         jobId: jobId || undefined,
+        currentMiningPresetKey,
+        currentMiningPromptMarkdown,
+        contentDimensionSchemaJson,
       })
       if (!exec.ok) {
         return bad(res, exec.status, exec.code, exec.message, exec.details)
@@ -590,11 +628,13 @@ export function registerResearchRoutes(app) {
         refinementProfileKey: profile.key,
         refinementProfileName: profile.name,
         refinementProfileVersion: profile.version,
+        sourceMiningPresetKey: currentMiningPresetKey,
         ...(srcSmeltKey ? { sourceSmeltPromptProfileKey: srcSmeltKey } : {}),
         ...(srcSmeltVer !== undefined ? { sourceSmeltPromptProfileVersion: srcSmeltVer } : {}),
         ...(srcCdsKey ? { sourceContentDimensionSchemaKey: srcCdsKey } : {}),
         ...(srcCdsVer !== undefined ? { sourceContentDimensionSchemaVersion: srcCdsVer } : {}),
-        message: '已生成候选挖矿 Prompt 反推结果（不会自动替换 MiningPreset）',
+        message:
+          '已基于当前 MiningPreset 旧 prompt + 本次熔炼结果生成候选反推（不会自动替换 MiningPreset）',
       })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
