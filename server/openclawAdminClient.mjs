@@ -163,6 +163,28 @@ export async function getJobRawMdFileContent(cfg, jobId, fileId) {
   )
 }
 
+/**
+ * Admin：在 job 绑定的远端安全目录写入原矿 .md（双机架构下由 Admin 本机落盘）。
+ * @param {{ baseUrl: string, token: string }} cfg
+ * @param {string} jobId
+ * @param {{ filename: string, content: string }} payload
+ */
+export async function writeJobRawMdFile(cfg, jobId, payload) {
+  const id = String(jobId || '').trim()
+  if (!id) {
+    return { ok: false, error: { code: 'invalid_job_id', message: 'jobId 不能为空。' } }
+  }
+  const filename = String(payload?.filename || '').trim()
+  const content = String(payload?.content ?? '')
+  if (!filename) {
+    return { ok: false, error: { code: 'invalid_filename', message: 'filename 不能为空。' } }
+  }
+  return requestJson(cfg, 'POST', `/api/cron/jobs/${encodeURIComponent(id)}/raw-md-files`, {
+    filename,
+    content,
+  })
+}
+
 export async function deleteJob(cfg, jobId) {
   return requestJson(cfg, 'DELETE', `/api/cron/jobs/${encodeURIComponent(jobId)}`)
 }

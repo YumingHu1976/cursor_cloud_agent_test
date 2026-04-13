@@ -27,6 +27,25 @@ export type { CorpusQueryItem, CorpusSource } from '../../domain/corpusSource'
 
 export type ApiError = { code: string; message: string; details?: unknown }
 
+/** POST 归档原矿后，服务端尝试经 Admin 写入远端 .md 的诊断结果 */
+export type RemoteRawMdWriteResult =
+  | {
+      ok: true
+      jobId: string
+      filename: string
+      filePath?: string
+      folderPath?: string
+      folderSource?: string
+      folderIsFallback: boolean
+      upstream?: unknown
+    }
+  | {
+      ok: false
+      jobId?: string
+      filename?: string
+      error?: ApiError
+    }
+
 export type ApiOk<T> = { ok: true; data: T }
 export type ApiFail = { ok: false; error: ApiError }
 export type ApiResp<T> = ApiOk<T> | ApiFail
@@ -641,7 +660,7 @@ export async function createRawMineArchive(body: {
   sourceSummary?: string
   rawMarkdown: string
   sourceMeta?: Record<string, unknown>
-}): Promise<ApiResp<{ archive: RawMineArchive }>> {
+}): Promise<ApiResp<{ archive: RawMineArchive; remoteRawMdWrite?: RemoteRawMdWriteResult }>> {
   return requestJson('/api/research/raw-mine-archives', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

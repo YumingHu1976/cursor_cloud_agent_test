@@ -902,6 +902,12 @@ export function ResearchJobsPage(props: {
   const [scheduleType, setScheduleType] = useState<'cron' | 'every' | 'at'>('cron')
   const [scheduleValue, setScheduleValue] = useState('')
   const [timezone, setTimezone] = useState('Asia/Shanghai')
+  /** 「复制为新任务」后展示在新建表单顶部的轻提示（非编辑老任务） */
+  const [newJobCopyBanner, setNewJobCopyBanner] = useState<null | {
+    sourceId: string
+    sourceName: string
+    warnings: string[]
+  }>(null)
 
   /** 与任务详情卡「执行频率」同口径：复用 getResearchJobScheduleDisplay */
   const newJobScheduleDisplay = useMemo(
@@ -937,6 +943,42 @@ export function ResearchJobsPage(props: {
     setScheduleType('cron')
     setScheduleValue(p.defaultCron)
     setTimezone(p.defaultTimezone)
+  }
+
+  /** 将当前选中任务预填到右侧「新建任务」表单并进入新建态（不调后端 clone）。 */
+  function applyCopiedJobToNewForm(job: ResearchJob) {
+    const baseLabel = (job.name || '').trim() || job.id
+    const nextName = `${baseLabel}-副本`
+    const pk = (job.presetKey || '').trim()
+    setSelectedPresetKey(pk || selectedPresetKey)
+    setName(nextName)
+    setScheduleType(job.scheduleType)
+    setScheduleValue(job.scheduleValue)
+    setTimezone((job.timezone || 'Asia/Shanghai').trim() || 'Asia/Shanghai')
+    const existingSd = (job.saveDir || '').trim()
+    if (existingSd) {
+      setSaveDir(existingSd)
+    } else {
+      const slug = slugifyResearchSaveDirFromName(nextName)
+      setSaveDir(slug)
+    }
+    const warnings: string[] = []
+    if (pk && !presetMetas.some((p) => p.key === pk)) {
+      warnings.push('原任务的 presetKey 不在当前可用模板列表中，请在下拉里改选后再创建。')
+    }
+    const effectiveSaveDir = existingSd || slugifyResearchSaveDirFromName(nextName)
+    if (!effectiveSaveDir) {
+      warnings.push('未能自动生成 saveDir（名称多为中文时），请手动填写「保存目录」后再创建。')
+    }
+    setNewJobCopyBanner({
+      sourceId: job.id,
+      sourceName: baseLabel,
+      warnings,
+    })
+    setSelectedId('')
+    setErr('')
+    setNote('')
+    setFollowUp(null)
   }
 
   useEffect(() => {
@@ -1072,8 +1114,15 @@ export function ResearchJobsPage(props: {
         return
       }
       setErr('')
+      const rw = r.data.remoteRawMdWrite
+      let remoteLine = ''
+      if (rw?.ok === true) {
+        remoteLine = ` 已通过 Admin 写入远端原矿：${rw.filename}（folderPath=${rw.folderPath ?? '—'}，folderSource=${rw.folderSource ?? '—'}，fallback=${rw.folderIsFallback ? '是' : '否'}）。`
+      } else if (rw && rw.ok === false) {
+        remoteLine = ` 远端写入未成功：${rw.error?.code ?? 'unknown'} — ${rw.error?.message ?? ''}。本地归档仍有效；可检查 Admin 与 OPENCLAW_ADMIN_* 配置后重试归档。`
+      }
       setNote(
-        `已归档为原矿（id=${r.data.archive.id}）。Markdown 真源与派生 JSON 已写入服务端 server/data/rawMineArchives.json。`,
+        `已归档为原矿（id=${r.data.archive.id}）。本地已写入 server/data/rawMineArchives.json。${remoteLine}`.trim(),
       )
       if (props.onOpenRawMineArchives) {
         setFollowUp('rawMine')
@@ -1206,6 +1255,7 @@ export function ResearchJobsPage(props: {
       timezone,
     })
     if (!r.ok) return setErr(`创建任务失败：${r.error.code}: ${r.error.message}`)
+    setNewJobCopyBanner(null)
     setNote(r.data.note || '已创建。')
     const newId = r.data.job?.id?.trim() || ''
     await refresh()
@@ -1685,6 +1735,28 @@ export function ResearchJobsPage(props: {
               <p className="mt-1 text-[11px] leading-relaxed text-white/50">
                 仅选 MiningPreset（presetKey）与调度字段；完整 prompt 在「挖矿模板库」编辑。左侧点一条已有任务可切换到任务详情。
               </p>
+              {newJobCopyBanner ? (
+                <div
+                  role="status"
+                  className="mt-3 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-50/95"
+                >
+                  <div>
+                    当前表单已从任务「{newJobCopyBanner.sourceName}」（id:{' '}
+                    <span className="font-mono text-amber-100/90">{newJobCopyBanner.sourceId}</span>
+                    ）复制，请确认<strong className="text-amber-100">名称</strong>与
+                    <strong className="text-amber-100">保存目录</strong>
+                    后点「创建」。此为<strong className="text-amber-100">新建</strong>
+                    ，不会修改原任务。
+                  </div>
+                  {newJobCopyBanner.warnings.length > 0 ? (
+                    <ul className="mt-2 list-inside list-disc space-y-1 text-amber-100/85">
+                      {newJobCopyBanner.warnings.map((w, i) => (
+                        <li key={`${i}:${w}`}>{w}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
             {presetsErr && <div className="mt-3 text-xs text-red-300">{presetsErr}</div>}
             {presetsBusy && !presetsErr && (
               <div className="mt-3 text-xs text-white/50">正在加载研究模板…</div>
@@ -1699,7 +1771,8 @@ export function ResearchJobsPage(props: {
                   onChange={(e) => {
                     const k = e.target.value
                     setSelectedPresetKey(k)
-                    applyPresetDefaults(k, presetMetas)
+                    // 从「复制为新任务」进入时保留已复制的名称/调度/saveDir，仅切换 presetKey
+                    if (!newJobCopyBanner) applyPresetDefaults(k, presetMetas)
                   }}
                 >
                   {presetMetas.map((p) => (
@@ -1814,9 +1887,20 @@ export function ResearchJobsPage(props: {
                         setErr('')
                         setNote('')
                         setFollowUp(null)
+                        setNewJobCopyBanner(null)
                       }}
                     >
                       新建任务
+                    </button>
+                    <button
+                      type="button"
+                      title="把当前任务配置预填到右侧新建表单，便于补上 saveDir 并创建新任务"
+                      className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100 hover:bg-amber-500/15"
+                      onClick={() => {
+                        if (selected) applyCopiedJobToNewForm(selected)
+                      }}
+                    >
+                      复制为新任务
                     </button>
                     <button
                       type="button"

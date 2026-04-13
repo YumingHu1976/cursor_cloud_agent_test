@@ -11,6 +11,7 @@ import {
   loadOpenClawAdminConfig,
   runJob,
   updateJob,
+  writeJobRawMdFile,
 } from './openclawAdminClient.mjs'
 import {
   createMiningPresetDraftFromPublishedCandidate,
@@ -97,6 +98,7 @@ import {
 } from './smeltExecutionsHistoryStore.mjs'
 import { buildRefinementResponseSourceRefs } from './normalizeResearchAssetIdentity.mjs'
 import { normalizeResearchSaveDir, slugifyResearchSaveDirFromName } from './researchSaveDir.mjs'
+import { buildRawMineRemoteMarkdownFilename } from './rawMineRemoteMdFilename.mjs'
 
 function pickJobSaveDirFromUpstream(j) {
   if (!j || typeof j !== 'object') return ''
@@ -1550,7 +1552,74 @@ export function registerResearchRoutes(app) {
         }
         return bad(res, 400, r.code, r.message, r.details)
       }
-      return ok(res, { archive: r.archive })
+
+      const arch = r.archive
+      const jobId = String(arch?.jobId || '').trim()
+      const rawMd = String(arch?.rawMarkdown || '').trim()
+      let remoteRawMdWrite = null
+      if (jobId && rawMd) {
+        const filename = buildRawMineRemoteMarkdownFilename({
+          title: arch?.title,
+          presetKey: arch?.presetKey,
+          runId: arch?.runId,
+        })
+        const wr = await writeJobRawMdFile(adminCfg, jobId, { filename, content: arch.rawMarkdown })
+        if (wr.ok) {
+          const u = wr.data && typeof wr.data === 'object' ? wr.data : {}
+          const adminAccepted = u.ok !== false
+          if (adminAccepted) {
+            remoteRawMdWrite = {
+              ok: true,
+              jobId,
+              filename,
+              filePath: u.filePath != null ? String(u.filePath) : undefined,
+              folderPath: u.folderPath != null ? String(u.folderPath) : undefined,
+              folderSource: u.folderSource != null ? String(u.folderSource) : undefined,
+              folderIsFallback: u.folderIsFallback === true,
+              upstream: u,
+            }
+            console.log('[research] raw-mine-archive: remote .md written via admin', {
+              jobId,
+              filename,
+              filePath: remoteRawMdWrite.filePath,
+              folderPath: remoteRawMdWrite.folderPath,
+              folderSource: remoteRawMdWrite.folderSource,
+              folderIsFallback: remoteRawMdWrite.folderIsFallback,
+            })
+          } else {
+            remoteRawMdWrite = {
+              ok: false,
+              jobId,
+              filename,
+              error: {
+                code: 'admin_raw_md_rejected',
+                message: String(u.message || u.error || 'Admin 返回 ok=false，未写入远端原矿。'),
+                details: u,
+              },
+            }
+            console.warn('[research] raw-mine-archive: admin rejected remote .md write', {
+              jobId,
+              filename,
+              body: u,
+            })
+          }
+        } else {
+          remoteRawMdWrite = {
+            ok: false,
+            jobId,
+            filename,
+            error: wr.error,
+          }
+          console.warn('[research] raw-mine-archive: admin remote .md write failed', {
+            jobId,
+            filename,
+            code: wr.error?.code,
+            message: wr.error?.message,
+          })
+        }
+      }
+
+      return ok(res, { archive: arch, ...(remoteRawMdWrite ? { remoteRawMdWrite } : {}) })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'raw_mine_create_error', msg)
