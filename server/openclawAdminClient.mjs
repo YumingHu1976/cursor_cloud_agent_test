@@ -16,13 +16,51 @@ function isLikelyHttpUrl(v) {
   return /^https?:\/\//i.test(s)
 }
 
+/**
+ * 将 Admin base URL 中的 localhost / ::1 规范为 127.0.0.1，避免 Node fetch 优先走 IPv6
+ * 而 Admin 仅监听 IPv4 时出现 ECONNREFUSED，进而在代理层被误感知为「502 网关失败」。
+ * （Docker 等场景请显式使用 host.docker.internal，勿依赖本替换。）
+ */
+function normalizeAdminFetchBaseUrl(raw) {
+  const base = stripTrailingSlash(String(raw || '').trim())
+  if (!base || !isLikelyHttpUrl(base)) return base
+  try {
+    const u = new URL(base)
+    if (u.hostname === 'localhost' || u.hostname === '::1') {
+      u.hostname = '127.0.0.1'
+      return stripTrailingSlash(u.toString())
+    }
+  } catch {
+    /* keep base */
+  }
+  return base
+}
+
 export function loadOpenClawAdminConfig(env) {
-  const baseUrl = String(env.OPENCLAW_ADMIN_BASE_URL || '').trim()
+  const rawBase = String(env.OPENCLAW_ADMIN_BASE_URL || '').trim()
+  const baseUrl = rawBase ? normalizeAdminFetchBaseUrl(rawBase) : ''
   const token = String(env.OPENCLAW_ADMIN_TOKEN || '').trim()
   return {
-    baseUrl: baseUrl ? stripTrailingSlash(baseUrl) : '',
+    baseUrl,
     token,
   }
+}
+
+/**
+ * 将 OpenClaw Admin 代理错误映射为对浏览器返回的 HTTP 状态。
+ * - 上游 HTTP 错误：沿用 details.status（4xx/5xx）。
+ * - 未配置或占位符 URL/token：503，便于与「Admin 返回 5xx」区分。
+ * - 本机连不上 Admin（fetch 抛错等）：502。
+ */
+export function httpStatusFromOpenClawError(error) {
+  if (!error || typeof error !== 'object') return 502
+  const details = error.details
+  const st =
+    details && typeof details === 'object' && 'status' in details ? Number(details.status) : NaN
+  if (Number.isFinite(st) && st >= 400 && st < 600) return st
+  const code = String(error.code || '')
+  if (code === 'missing_openclaw_admin_base_url' || code === 'missing_openclaw_admin_token') return 503
+  return 502
 }
 
 async function requestJson(cfg, method, path, body) {

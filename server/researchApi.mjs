@@ -4,6 +4,7 @@ import {
   getCronStatus,
   getJobRawMdFileContent,
   getRunContent,
+  httpStatusFromOpenClawError,
   listJobRawMdFiles,
   listJobs,
   listRuns,
@@ -1089,11 +1090,7 @@ export function registerResearchRoutes(app) {
       }
       const r = await getRunContent(adminCfg, jobId, runId)
       if (!r.ok) {
-        const st =
-          r.error?.details && typeof r.error.details === 'object' && 'status' in r.error.details
-            ? Number((r.error.details).status)
-            : NaN
-        const httpStatus = Number.isFinite(st) && st >= 400 && st < 600 ? st : 502
+        const httpStatus = httpStatusFromOpenClawError(r.error)
         return bad(res, httpStatus, r.error.code, r.error.message, r.error.details)
       }
       return ok(res, r.data ?? {})
@@ -1112,11 +1109,14 @@ export function registerResearchRoutes(app) {
       }
       const r = await listJobRawMdFiles(adminCfg, jobId)
       if (!r.ok) {
-        const st =
-          r.error?.details && typeof r.error.details === 'object' && 'status' in r.error.details
-            ? Number(r.error.details.status)
-            : NaN
-        const httpStatus = Number.isFinite(st) && st >= 400 && st < 600 ? st : 502
+        // eslint-disable-next-line no-console
+        console.error('[research] remote-raw-md-files list upstream failed', {
+          jobId,
+          code: r.error?.code,
+          message: r.error?.message,
+          details: r.error?.details,
+        })
+        const httpStatus = httpStatusFromOpenClawError(r.error)
         return bad(res, httpStatus, r.error.code, r.error.message, r.error.details)
       }
       return ok(res, r.data ?? {})
@@ -1139,11 +1139,15 @@ export function registerResearchRoutes(app) {
       }
       const r = await getJobRawMdFileContent(adminCfg, jobId, fileId)
       if (!r.ok) {
-        const st =
-          r.error?.details && typeof r.error.details === 'object' && 'status' in r.error.details
-            ? Number(r.error.details.status)
-            : NaN
-        const httpStatus = Number.isFinite(st) && st >= 400 && st < 600 ? st : 502
+        // eslint-disable-next-line no-console
+        console.error('[research] remote-raw-md-files content upstream failed', {
+          jobId,
+          fileId,
+          code: r.error?.code,
+          message: r.error?.message,
+          details: r.error?.details,
+        })
+        const httpStatus = httpStatusFromOpenClawError(r.error)
         return bad(res, httpStatus, r.error.code, r.error.message, r.error.details)
       }
       return ok(res, r.data ?? {})
