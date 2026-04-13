@@ -231,6 +231,10 @@ export function ResearchJobsPage(props: {
     [items, selectedId],
   )
 
+  /** 远端原矿 / 预览等异步完成时对照：丢弃切换任务后迟到的响应，避免串任务 UI */
+  const selectedIdRef = useRef(selectedId)
+  selectedIdRef.current = selectedId
+
   const [runsLoading, setRunsLoading] = useState(false)
   const [runs, setRuns] = useState<ResearchRunItem[]>([])
   const [runsNote, setRunsNote] = useState<string>('')
@@ -369,6 +373,13 @@ export function ResearchJobsPage(props: {
         : null,
     [selected?.id, selected?.scheduleType, selected?.scheduleValue, selected?.timezone],
   )
+
+  /** Admin 列表若带 jobId，则与当前选中任务比对，避免迟到的列表响应串任务 */
+  const remoteRawListMatchesJob = useMemo(() => {
+    if (!remoteRawList || !selected) return true
+    const j = String(remoteRawList.jobId ?? '').trim()
+    return !j || j === selected.id
+  }, [remoteRawList, selected?.id])
 
   const smeltFilePickTotal = remoteCheckedIds.size + corpusCheckedPaths.size
 
@@ -754,12 +765,14 @@ export function ResearchJobsPage(props: {
       }
       return
     }
+    const jobId = selected.id
     let cancelled = false
     setRemoteRawLoading(true)
     setRemoteRawErr('')
     void (async () => {
-      const r = await listRemoteRawMdFiles(selected.id)
+      const r = await listRemoteRawMdFiles(jobId)
       if (cancelled) return
+      if (selectedIdRef.current !== jobId) return
       setRemoteRawLoading(false)
       if (!r.ok) {
         setRemoteRawErr(`${r.error.code}: ${r.error.message}`)
@@ -1943,18 +1956,23 @@ export function ResearchJobsPage(props: {
                       className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-white/80 hover:bg-white/10"
                       onClick={() => {
                         if (!selected) return
+                        const jobId = selected.id
                         setRemoteRawLoading(true)
                         setRemoteRawErr('')
                         void (async () => {
-                          const r = await listRemoteRawMdFiles(selected.id)
-                          setRemoteRawLoading(false)
-                          if (!r.ok) {
-                            setRemoteRawErr(`${r.error.code}: ${r.error.message}`)
-                            setRemoteRawList(null)
-                            return
+                          try {
+                            const r = await listRemoteRawMdFiles(jobId)
+                            if (selectedIdRef.current !== jobId) return
+                            if (!r.ok) {
+                              setRemoteRawErr(`${r.error.code}: ${r.error.message}`)
+                              setRemoteRawList(null)
+                              return
+                            }
+                            setRemoteRawList(r.data as RemoteRawMdListPayload)
+                            setRemoteRawErr('')
+                          } finally {
+                            if (selectedIdRef.current === jobId) setRemoteRawLoading(false)
                           }
-                          setRemoteRawList(r.data as RemoteRawMdListPayload)
-                          setRemoteRawErr('')
                         })()
                       }}
                       disabled={remoteRawLoading}
@@ -1965,12 +1983,14 @@ export function ResearchJobsPage(props: {
                   <p className="mt-1 text-[11px] leading-relaxed text-white/45">
                     数据源为 Admin 远端目录，与本地 RawMineArchive 归档无关；多选仅保存在当前页内存。
                   </p>
-                  {typeof remoteRawList?.folderSource === 'string' && remoteRawList.folderSource.trim() ? (
+                  {remoteRawListMatchesJob &&
+                  typeof remoteRawList?.folderSource === 'string' &&
+                  remoteRawList.folderSource.trim() ? (
                     <div className="mt-2 text-[11px] text-white/50">
                       <span className="text-white/35">folderSource</span> {remoteRawList.folderSource}
                     </div>
                   ) : null}
-                  {remoteRawList?.folderIsFallback === true ? (
+                  {remoteRawListMatchesJob && remoteRawList?.folderIsFallback === true ? (
                     <div className="mt-1 rounded border border-amber-400/20 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-100/90">
                       目录来源为推导值（fallback）
                     </div>
@@ -1979,7 +1999,12 @@ export function ResearchJobsPage(props: {
                   {remoteRawErr && !remoteRawLoading && (
                     <div className="mt-3 text-sm text-red-300">{remoteRawErr}</div>
                   )}
-                  {!remoteRawLoading && !remoteRawErr && remoteRawList && (
+                  {!remoteRawLoading && !remoteRawErr && remoteRawList && !remoteRawListMatchesJob && (
+                    <div className="mt-3 rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-sm text-amber-100/90">
+                      当前列表与选中任务不一致（可能为切换前的迟到响应）。请点击「刷新列表」重新加载。
+                    </div>
+                  )}
+                  {!remoteRawLoading && !remoteRawErr && remoteRawList && remoteRawListMatchesJob && (
                     <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,44%)_minmax(0,56%)]">
                       <div className="min-h-0 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2023,13 +2048,19 @@ export function ResearchJobsPage(props: {
                                   tabIndex={0}
                                   onClick={() => {
                                     if (!selected) return
-                                    setRemotePreviewId(f.id)
+                                    const jobId = selected.id
+                                    const fileId = f.id
+                                    setRemotePreviewId(fileId)
                                     setRemotePreviewErr('')
                                     setRemotePreviewPayload(null)
                                     setRemoteMdView('render')
                                     setRemotePreviewLoading(true)
                                     void (async () => {
-                                      const r = await getRemoteRawMdContent(selected.id, f.id)
+                                      const r = await getRemoteRawMdContent(jobId, fileId)
+                                      if (selectedIdRef.current !== jobId) {
+                                        setRemotePreviewLoading(false)
+                                        return
+                                      }
                                       setRemotePreviewLoading(false)
                                       if (!r.ok) {
                                         setRemotePreviewErr(`${r.error.code}: ${r.error.message}`)
