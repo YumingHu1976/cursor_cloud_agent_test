@@ -96,6 +96,22 @@ import {
   listSmeltExecutionsByJob,
 } from './smeltExecutionsHistoryStore.mjs'
 import { buildRefinementResponseSourceRefs } from './normalizeResearchAssetIdentity.mjs'
+import { normalizeResearchSaveDir, slugifyResearchSaveDirFromName } from './researchSaveDir.mjs'
+
+function pickJobSaveDirFromUpstream(j) {
+  if (!j || typeof j !== 'object') return ''
+  const top = String(j.saveDir || j.save_dir || '').trim()
+  if (top) return top.toLowerCase()
+  const md = j.metadata && typeof j.metadata === 'object' ? j.metadata : null
+  if (md && typeof md.saveDir === 'string' && String(md.saveDir).trim()) {
+    return String(md.saveDir).trim().toLowerCase()
+  }
+  const meta = j.meta && typeof j.meta === 'object' ? j.meta : null
+  if (meta && typeof meta.saveDir === 'string' && String(meta.saveDir).trim()) {
+    return String(meta.saveDir).trim().toLowerCase()
+  }
+  return ''
+}
 
 function ok(res, data) {
   return res.json({ ok: true, data })
@@ -939,6 +955,7 @@ export function registerResearchRoutes(app) {
         timezone: String(j.timezone || j.tz || 'Asia/Shanghai').trim(),
         openclawJobId: String(j.id || j.jobId || '').trim(),
         presetKey: String(j.preset || j.presetKey || 'ai_strategy_research_hourly').trim(),
+        saveDir: pickJobSaveDirFromUpstream(j),
         lastRunId: String(j.lastRunId || '').trim(),
         lastRunAt: j.lastRunAt || null,
         lastRunStatus: String(j.lastRunStatus || '').trim(),
@@ -1000,6 +1017,22 @@ export function registerResearchRoutes(app) {
         return bad(res, 500, 'preset_missing_prompt', `preset ${presetKey} 未配置 prompt。`)
       }
 
+      let saveDirCandidate =
+        typeof body.saveDir === 'string' ? String(body.saveDir).trim() : ''
+      if (!saveDirCandidate) saveDirCandidate = slugifyResearchSaveDirFromName(name)
+      if (!saveDirCandidate) {
+        return bad(
+          res,
+          400,
+          'invalid_save_dir',
+          '无法从任务名称生成保存目录标识，请手动填写 saveDir（仅小写字母、数字、下划线、连字符；此为目录分组标识，不是服务器绝对路径）。',
+        )
+      }
+      const saveNorm = normalizeResearchSaveDir(saveDirCandidate)
+      if (!saveNorm.ok) {
+        return bad(res, 400, saveNorm.code, saveNorm.message)
+      }
+
       const r = await createJob(adminCfg, {
         presetKey,
         name,
@@ -1007,6 +1040,7 @@ export function registerResearchRoutes(app) {
         scheduleType,
         scheduleValue,
         timezone,
+        saveDir: saveNorm.saveDir,
       })
       if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
       const jobId = String(r.data?.jobId || r.data?.id || '').trim()
@@ -1020,6 +1054,7 @@ export function registerResearchRoutes(app) {
           timezone,
           openclawJobId: jobId,
           presetKey,
+          saveDir: pickJobSaveDirFromUpstream(r.data || {}) || saveNorm.saveDir,
           lastRunId: '',
           lastRunAt: null,
           lastRunStatus: '',
@@ -1046,12 +1081,23 @@ export function registerResearchRoutes(app) {
       const name = typeof patch.name === 'string' ? String(patch.name).trim() : undefined
       const timezone = typeof patch.timezone === 'string' ? String(patch.timezone).trim() : undefined
 
+      let saveDirOut
+      if (Object.prototype.hasOwnProperty.call(patch, 'saveDir')) {
+        if (typeof patch.saveDir !== 'string') {
+          return bad(res, 400, 'invalid_save_dir', 'saveDir 须为字符串。')
+        }
+        const sn = normalizeResearchSaveDir(patch.saveDir)
+        if (!sn.ok) return bad(res, 400, sn.code, sn.message)
+        saveDirOut = sn.saveDir
+      }
+
       const r = await updateJob(adminCfg, id, {
         ...(enabled !== undefined ? { enabled } : {}),
         ...(name ? { name } : {}),
         ...(scheduleType ? { scheduleType } : {}),
         ...(scheduleValue ? { scheduleValue } : {}),
         ...(timezone ? { timezone } : {}),
+        ...(saveDirOut !== undefined ? { saveDir: saveDirOut } : {}),
       })
       if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
       return ok(res, { upstream: r.data })

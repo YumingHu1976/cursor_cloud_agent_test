@@ -37,6 +37,10 @@ import { openMiningPresetDetailInNewTab } from '../lib/miningPresetDeepLink'
 import { getResearchJobScheduleDisplay } from '../lib/researchJobScheduleDisplay'
 import { pickResearchRunBodyMarkdown } from '../lib/researchRunContentBody'
 import { deriveResearchJobsWorkflowSuggestion } from '../lib/researchWorkflowSuggestions'
+import {
+  isResearchSaveDirFormatValid,
+  slugifyResearchSaveDirFromName,
+} from '../lib/researchSaveDir'
 import { ResearchRunContentPanel, type RunBodyView } from '../components/ResearchRunContentPanel'
 import { researchRunDetailPath } from './ResearchRunDetailPage'
 import {
@@ -892,6 +896,9 @@ export function ResearchJobsPage(props: {
   const [presetsErr, setPresetsErr] = useState('')
   const [selectedPresetKey, setSelectedPresetKey] = useState('')
   const [name, setName] = useState('')
+  const [saveDir, setSaveDir] = useState('')
+  const [saveDirDraft, setSaveDirDraft] = useState('')
+  const [saveDirBusy, setSaveDirBusy] = useState(false)
   const [scheduleType, setScheduleType] = useState<'cron' | 'every' | 'at'>('cron')
   const [scheduleValue, setScheduleValue] = useState('')
   const [timezone, setTimezone] = useState('Asia/Shanghai')
@@ -926,6 +933,7 @@ export function ResearchJobsPage(props: {
     const p = list.find((x) => x.key === key)
     if (!p) return
     setName(p.name)
+    setSaveDir(slugifyResearchSaveDirFromName(p.name))
     setScheduleType('cron')
     setScheduleValue(p.defaultCron)
     setTimezone(p.defaultTimezone)
@@ -1179,6 +1187,11 @@ export function ResearchJobsPage(props: {
     if (selectedId) refreshRuns(selectedId)
   }, [selectedId])
 
+  useEffect(() => {
+    if (!selected) return
+    setSaveDirDraft((selected.saveDir || '').trim())
+  }, [selected?.id, selected?.saveDir])
+
   async function onCreate() {
     setErr('')
     setNote('')
@@ -1187,6 +1200,7 @@ export function ResearchJobsPage(props: {
     const r = await createJob({
       presetKey: selectedPresetKey,
       name,
+      ...(saveDir.trim() ? { saveDir: saveDir.trim() } : {}),
       scheduleType,
       scheduleValue,
       timezone,
@@ -1205,6 +1219,28 @@ export function ResearchJobsPage(props: {
     const r = await patchJob(job.id, { enabled: !job.enabled })
     if (!r.ok) return setErr(`更新任务失败：${r.error.code}: ${r.error.message}`)
     await refresh()
+  }
+
+  async function onSaveSaveDir() {
+    if (!selected) return
+    setErr('')
+    setNote('')
+    setFollowUp(null)
+    const next = saveDirDraft.trim().toLowerCase()
+    if (!isResearchSaveDirFormatValid(next)) {
+      return setErr(
+        '保存目录格式无效：须为目录分组标识（小写英文、数字、_、-），不能含 /、\\、.. 或服务器绝对路径。',
+      )
+    }
+    setSaveDirBusy(true)
+    try {
+      const r = await patchJob(selected.id, { saveDir: next })
+      if (!r.ok) return setErr(`更新保存目录失败：${r.error.code}: ${r.error.message}`)
+      setNote('已更新保存目录（saveDir）；远端目录以 OpenClaw Admin 解析为准。')
+      await refresh()
+    } finally {
+      setSaveDirBusy(false)
+    }
   }
 
   async function onRun(job: ResearchJob) {
@@ -1619,6 +1655,11 @@ export function ResearchJobsPage(props: {
                       <div className="mt-1 truncate text-xs text-white/60">
                         {it.scheduleType}:{it.scheduleValue} · {it.timezone}
                       </div>
+                      {it.saveDir?.trim() ? (
+                        <div className="mt-0.5 truncate font-mono text-[10px] text-teal-200/70">
+                          saveDir: {it.saveDir}
+                        </div>
+                      ) : null}
                     </div>
                     <div className="shrink-0 text-xs">
                       <span
@@ -1678,6 +1719,19 @@ export function ResearchJobsPage(props: {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
+              </label>
+              <label className="space-y-1 sm:col-span-2">
+                <div className="text-xs text-white/60">保存目录（saveDir）</div>
+                <input
+                  className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 font-mono text-sm text-white outline-none focus:border-white/20"
+                  value={saveDir}
+                  onChange={(e) => setSaveDir(e.target.value)}
+                  placeholder="例：ghost_story、comic_mining"
+                />
+                <p className="text-[11px] leading-relaxed text-white/45">
+                  目录分组标识（相对语义），由服务端映射到 workspace 下路径；<strong className="text-white/70">不是</strong>
+                  服务器绝对路径。留空则按「名称」自动生成英文标识；仅允许小写字母、数字、下划线与连字符。
+                </p>
               </label>
               <label className="space-y-1">
                 <div className="text-xs text-white/60">执行方式</div>
@@ -1787,6 +1841,39 @@ export function ResearchJobsPage(props: {
                       删除
                     </button>
                   </div>
+                </div>
+
+                <div className="mt-4 rounded-lg border border-white/10 bg-black/25 p-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-white/45">
+                    保存目录（saveDir）
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-white/45">
+                    远端原矿目录分组标识，由 OpenClaw Admin 解析为安全路径；勿填绝对路径。旧任务若为空，可在此补全后保存。
+                  </p>
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end">
+                    <label className="min-w-0 flex-1 space-y-1">
+                      <div className="text-xs text-white/60">标识</div>
+                      <input
+                        className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 font-mono text-sm text-white outline-none focus:border-white/20"
+                        value={saveDirDraft}
+                        onChange={(e) => setSaveDirDraft(e.target.value)}
+                        placeholder="例：ghost_story"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
+                      disabled={saveDirBusy}
+                      onClick={() => void onSaveSaveDir()}
+                    >
+                      {saveDirBusy ? '保存中…' : '保存目录设置'}
+                    </button>
+                  </div>
+                  {selected.saveDir?.trim() ? (
+                    <p className="mt-2 font-mono text-[10px] text-white/40">当前：{selected.saveDir}</p>
+                  ) : (
+                    <p className="mt-2 text-[11px] text-amber-200/80">当前任务未返回 saveDir（可能为旧任务或 Admin 未升级）。</p>
+                  )}
                 </div>
 
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">

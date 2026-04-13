@@ -40,6 +40,8 @@ export type ResearchJob = {
   timezone: string
   openclawJobId: string
   presetKey: string
+  /** 目录分组标识（相对语义）；由 OpenClaw Admin 解析为 workspace 下路径，勿填服务器绝对路径 */
+  saveDir: string
   lastRunId: string
   lastRunAt: string | null
   lastRunStatus: string
@@ -177,6 +179,8 @@ export async function createJob(input: {
   scheduleType: 'cron' | 'every' | 'at'
   scheduleValue: string
   timezone: string
+  /** 可选；缺省时由服务端按名称 slug 推导 */
+  saveDir?: string
 }): Promise<ApiResp<{ job: ResearchJob; note?: string; upstream?: unknown }>> {
   return requestJson('/api/research/jobs', {
     method: 'POST',
@@ -187,7 +191,9 @@ export async function createJob(input: {
 
 export async function patchJob(
   id: string,
-  patch: Partial<Pick<ResearchJob, 'enabled' | 'name' | 'scheduleType' | 'scheduleValue' | 'timezone'>>,
+  patch: Partial<
+    Pick<ResearchJob, 'enabled' | 'name' | 'scheduleType' | 'scheduleValue' | 'timezone' | 'saveDir'>
+  >,
 ): Promise<ApiResp<{ job: ResearchJob }>> {
   return requestJson(`/api/research/jobs/${encodeURIComponent(id)}`, {
     method: 'PATCH',
