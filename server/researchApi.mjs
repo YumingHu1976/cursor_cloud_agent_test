@@ -1554,30 +1554,27 @@ export function registerResearchRoutes(app) {
 
   app.post('/api/research/raw-mine-archives', async (req, res) => {
     try {
-      const r = await createRawMineArchive(req.body || {})
-      if (!r.ok) {
-        if (r.code === 'raw_mine_duplicate') {
-          return bad(res, 409, r.code, r.message, r.details)
-        }
-        return bad(res, 400, r.code, r.message, r.details)
-      }
+      /**
+       * 将某条 RawMineArchive 的 Markdown 补写到 Admin job 目录下（远端原矿 .md）。
+       * @param {any} arch
+       */
+      async function tryWriteRemoteRawMdFromArchive(arch) {
+        const jobId = String(arch?.jobId || '').trim()
+        const rawMd = String(arch?.rawMarkdown || '').trim()
+        if (!jobId || !rawMd) return null
 
-      const arch = r.archive
-      const jobId = String(arch?.jobId || '').trim()
-      const rawMd = String(arch?.rawMarkdown || '').trim()
-      let remoteRawMdWrite = null
-      if (jobId && rawMd) {
         const filename = buildRawMineRemoteMarkdownFilename({
           title: arch?.title,
           presetKey: arch?.presetKey,
           runId: arch?.runId,
         })
+
         const wr = await writeJobRawMdFile(adminCfg, jobId, { filename, content: arch.rawMarkdown })
         if (wr.ok) {
           const u = wr.data && typeof wr.data === 'object' ? wr.data : {}
           const adminAccepted = u.ok !== false
           if (adminAccepted) {
-            remoteRawMdWrite = {
+            const out = {
               ok: true,
               jobId,
               filename,
@@ -1590,44 +1587,70 @@ export function registerResearchRoutes(app) {
             console.log('[research] raw-mine-archive: remote .md written via admin', {
               jobId,
               filename,
-              filePath: remoteRawMdWrite.filePath,
-              folderPath: remoteRawMdWrite.folderPath,
-              folderSource: remoteRawMdWrite.folderSource,
-              folderIsFallback: remoteRawMdWrite.folderIsFallback,
+              filePath: out.filePath,
+              folderPath: out.folderPath,
+              folderSource: out.folderSource,
+              folderIsFallback: out.folderIsFallback,
             })
-          } else {
-            remoteRawMdWrite = {
-              ok: false,
-              jobId,
-              filename,
-              error: {
-                code: 'admin_raw_md_rejected',
-                message: String(u.message || u.error || 'Admin 返回 ok=false，未写入远端原矿。'),
-                details: u,
-              },
-            }
-            console.warn('[research] raw-mine-archive: admin rejected remote .md write', {
-              jobId,
-              filename,
-              body: u,
-            })
+            return out
           }
-        } else {
-          remoteRawMdWrite = {
+          const rej = {
             ok: false,
             jobId,
             filename,
-            error: wr.error,
+            error: {
+              code: 'admin_raw_md_rejected',
+              message: String(u.message || u.error || 'Admin 返回 ok=false，未写入远端原矿。'),
+              details: u,
+            },
           }
-          console.warn('[research] raw-mine-archive: admin remote .md write failed', {
+          console.warn('[research] raw-mine-archive: admin rejected remote .md write', {
             jobId,
             filename,
-            code: wr.error?.code,
-            message: wr.error?.message,
+            body: u,
           })
+          return rej
         }
+
+        const err = { ok: false, jobId, filename, error: wr.error }
+        console.warn('[research] raw-mine-archive: admin remote .md write failed', {
+          jobId,
+          filename,
+          code: wr.error?.code,
+          message: wr.error?.message,
+        })
+        return err
       }
 
+      const r = await createRawMineArchive(req.body || {})
+      if (!r.ok) {
+        if (r.code === 'raw_mine_duplicate') {
+          const existingId =
+            r.details && typeof r.details === 'object' && 'existingId' in r.details
+              ? String(r.details.existingId || '').trim()
+              : ''
+          if (!existingId) {
+            return bad(res, 409, r.code, r.message, r.details)
+          }
+          const existing = await getRawMineArchiveById(existingId)
+          if (!existing) {
+            return bad(res, 409, r.code, '该 run 已归档为原矿，但未能读取已存在档案以补写远端 .md。', {
+              ...(r.details || {}),
+              existingId,
+            })
+          }
+          const remoteRawMdWrite = await tryWriteRemoteRawMdFromArchive(existing)
+          return ok(res, {
+            archive: existing,
+            duplicate: true,
+            ...(remoteRawMdWrite ? { remoteRawMdWrite } : {}),
+          })
+        }
+        return bad(res, 400, r.code, r.message, r.details)
+      }
+
+      const arch = r.archive
+      const remoteRawMdWrite = await tryWriteRemoteRawMdFromArchive(arch)
       return ok(res, { archive: arch, ...(remoteRawMdWrite ? { remoteRawMdWrite } : {}) })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)

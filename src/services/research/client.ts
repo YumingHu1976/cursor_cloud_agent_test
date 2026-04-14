@@ -660,7 +660,9 @@ export async function createRawMineArchive(body: {
   sourceSummary?: string
   rawMarkdown: string
   sourceMeta?: Record<string, unknown>
-}): Promise<ApiResp<{ archive: RawMineArchive; remoteRawMdWrite?: RemoteRawMdWriteResult }>> {
+}): Promise<
+  ApiResp<{ archive: RawMineArchive; duplicate?: boolean; remoteRawMdWrite?: RemoteRawMdWriteResult }>
+> {
   return requestJson('/api/research/raw-mine-archives', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

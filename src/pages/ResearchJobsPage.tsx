@@ -1104,11 +1104,6 @@ export function ResearchJobsPage(props: {
         },
       })
       if (!r.ok) {
-        if (r.error.code === 'raw_mine_duplicate') {
-          setFollowUp(null)
-          setNote('该 run 已归档为原矿（同一 jobId + runId 不重复创建）。')
-          return
-        }
         setNote('')
         setErr(`归档失败：${r.error.code}: ${r.error.message}`)
         return
@@ -1136,7 +1131,7 @@ export function ResearchJobsPage(props: {
           `（本地归档仍有效；可检查 Admin 与 OPENCLAW_ADMIN_* 配置后重试归档。）`
       }
       setNote(
-        `已归档为原矿（id=${r.data.archive.id}）。本地已写入 server/data/rawMineArchives.json。${remoteLine}`.trim(),
+        `${r.data.duplicate === true ? '已存在本地原矿档案（重复归档被跳过），已尝试补写远端 .md。' : '已归档为原矿。'}（id=${r.data.archive.id}）。本地已写入 server/data/rawMineArchives.json。${remoteLine}`.trim(),
       )
       if (props.onOpenRawMineArchives) {
         setFollowUp('rawMine')
