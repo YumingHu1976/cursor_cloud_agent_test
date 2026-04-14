@@ -930,7 +930,7 @@ export function ResearchJobsPage(props: {
 
   const scheduleTypeHelp =
     scheduleType === 'cron'
-      ? '适合每天固定时刻或较复杂的周期规则。例如 0 8 * * * 表示每天 08:00（结合下方时区理解）。'
+      ? 'Cron 当前为最小支持子集（仅 min hour * * * 且 min/hour 为数字或 *）；建议优先使用 every。'
       : scheduleType === 'every'
         ? '适合按固定间隔重复执行。填写数字 + 单位，例如 1m、30m、1h。'
         : '适合只触发一次的任务。请填写带时区偏移的完整时间，例如 2026-04-10T10:00:00+08:00。'
@@ -1765,6 +1765,10 @@ export function ResearchJobsPage(props: {
               <p className="mt-1 text-[11px] leading-relaxed text-white/50">
                 仅选 MiningPreset（presetKey）与调度字段；完整 prompt 在「挖矿模板库」编辑。左侧点一条已有任务可切换到任务详情。
               </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-white/45">
+                调度由 <strong className="text-white/70">story-forge-lab</strong> 托管，OpenClaw 仅负责执行；推荐使用{' '}
+                <strong className="text-white/70">every</strong>。
+              </p>
               {newJobCopyBanner ? (
                 <div
                   role="status"
@@ -2033,6 +2037,10 @@ export function ResearchJobsPage(props: {
                         </p>
                       </>
                     ) : null}
+                    <p className="mt-2 text-[11px] leading-relaxed text-white/45">
+                      调度由 <strong className="text-white/70">story-forge-lab</strong> 托管，OpenClaw 仅负责执行；推荐{' '}
+                      <strong className="text-white/70">every</strong>。Cron 为最小支持子集（仅 min hour * * * 且 min/hour 为数字或 *）。
+                    </p>
                   </div>
 
                   <div className="rounded-lg border border-white/10 bg-black/30 p-3">
@@ -2051,59 +2059,97 @@ export function ResearchJobsPage(props: {
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-white/10 bg-black/30 p-3">
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-white/45">最近执行</div>
-                    <div className="mt-2 text-sm text-white/85">
-                      {(() => {
-                        const at = latestRunFromList?.lastRunAt || selected.lastRunAt
-                        const st = latestRunFromList?.lastRunStatus || selected.lastRunStatus
-                        const atStr =
-                          at && String(at).trim()
-                            ? Number.isFinite(Date.parse(String(at)))
-                              ? new Date(String(at)).toLocaleString('zh-CN')
-                              : String(at)
-                            : '—'
-                        return (
-                          <>
-                            <div>{atStr}</div>
-                            <div className="mt-1 text-[11px] text-white/50">状态：{st?.trim() || '—'}</div>
-                          </>
-                        )
-                      })()}
+                  <div className="rounded-lg border border-white/10 bg-black/30 p-3 sm:col-span-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-white/45">
+                      调度状态（story-forge-lab）
                     </div>
+                    <div className="mt-2 grid gap-2 text-[11px] text-white/70 sm:grid-cols-2">
+                      {selected.lastTriggeredAt ? (
+                        <div className="min-w-0">
+                          <div className="text-white/45">上次调度触发</div>
+                          <div className="mt-0.5 truncate text-white/85">
+                            {Number.isFinite(Date.parse(String(selected.lastTriggeredAt)))
+                              ? new Date(String(selected.lastTriggeredAt)).toLocaleString('zh-CN')
+                              : String(selected.lastTriggeredAt)}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="min-w-0">
+                          <div className="text-white/45">上次调度触发</div>
+                          <div className="mt-0.5 text-white/55">—</div>
+                        </div>
+                      )}
+                      {String(selected.lastTriggerStatus || '').trim() ? (
+                        <div className="min-w-0">
+                          <div className="text-white/45">上次调度结果</div>
+                          <div className="mt-0.5 truncate text-white/85">{String(selected.lastTriggerStatus)}</div>
+                        </div>
+                      ) : (
+                        <div className="min-w-0">
+                          <div className="text-white/45">上次调度结果</div>
+                          <div className="mt-0.5 text-white/55">—</div>
+                        </div>
+                      )}
+                    </div>
+                    {String(selected.lastTriggerError || '').trim() ? (
+                      <div className="mt-2 rounded-md border border-amber-400/20 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-amber-100/90">
+                        <span className="font-semibold text-amber-100">调度错误：</span>
+                        {String(selected.lastTriggerError)}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
 
                 <details className="group mt-4 rounded-lg border border-white/10 bg-black/25">
                   <summary className="cursor-pointer list-none px-3 py-2 text-xs text-white/60 marker:content-none [&::-webkit-details-marker]:hidden">
                     <span className="group-open:text-white/75">高级信息</span>
-                    <span className="ml-2 text-white/35">（id · openclawJobId · presetKey · lastRunId 等）</span>
+                    <span className="ml-2 text-white/35">（执行层/调试字段：OpenClaw · runs · 原始值）</span>
                   </summary>
                   <div className="border-t border-white/10 p-3">
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <Field label="id" value={selected.id} />
-                      <Field label="openclawJobId" value={selected.openclawJobId || '(unknown)'} />
-                      <Field label="presetKey" value={selected.presetKey || '—'} />
-                      <Field label="enabled（原始）" value={String(selected.enabled)} />
+                      <Field label="任务 id（真源）" value={selected.id} />
+                      <Field label="presetKey（真源）" value={selected.presetKey || '—'} />
+                      <Field label="enabled（真源）" value={String(selected.enabled)} />
+                      <Field label="schedule（真源，原始）" value={`${selected.scheduleType}:${selected.scheduleValue}`} />
+                      <Field label="timezone（真源）" value={selected.timezone} />
                       <Field
-                        label="schedule（原始）"
-                        value={`${selected.scheduleType}:${selected.scheduleValue}`}
-                      />
-                      <Field label="timezone" value={selected.timezone} />
-                      <Field
-                        label="lastRunId（runs 最新优先）"
-                        value={latestRunFromList ? latestRunFromList.lastRunId : selected.lastRunId || '-'}
+                        label="上次调度触发（真源，原始）"
+                        value={selected.lastTriggeredAt ? String(selected.lastTriggeredAt) : '-'}
                       />
                       <Field
-                        label="lastRunAt（runs 最新优先，原始）"
-                        value={latestRunFromList ? latestRunFromList.lastRunAt : selected.lastRunAt || '-'}
+                        label="上次调度结果（真源）"
+                        value={selected.lastTriggerStatus ? String(selected.lastTriggerStatus) : '-'}
                       />
                       <Field
-                        label="lastRunStatus（runs 最新优先）"
-                        value={
-                          latestRunFromList ? latestRunFromList.lastRunStatus : selected.lastRunStatus || '-'
-                        }
+                        label="上次调度错误（真源）"
+                        value={selected.lastTriggerError ? String(selected.lastTriggerError) : '-'}
                       />
+                    </div>
+
+                    <div className="mt-3 border-t border-white/10 pt-3">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-white/45">
+                        执行层信息（OpenClaw / 调试）
+                      </div>
+                      <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                        <Field
+                          label="openclawJobId"
+                          value={selected.openclawJobId || '(未创建：首次执行时懒创建)'}
+                        />
+                        <Field
+                          label="lastRunId（runs 最新优先）"
+                          value={latestRunFromList ? latestRunFromList.lastRunId : selected.lastRunId || '-'}
+                        />
+                        <Field
+                          label="lastRunAt（runs 最新优先，原始）"
+                          value={latestRunFromList ? latestRunFromList.lastRunAt : selected.lastRunAt || '-'}
+                        />
+                        <Field
+                          label="lastRunStatus（runs 最新优先）"
+                          value={
+                            latestRunFromList ? latestRunFromList.lastRunStatus : selected.lastRunStatus || '-'
+                          }
+                        />
+                      </div>
                     </div>
                   </div>
                 </details>

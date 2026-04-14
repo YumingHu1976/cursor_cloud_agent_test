@@ -55,6 +55,15 @@ import {
   upsertRawMineArchive,
   updateRawMineArchive,
 } from './rawMineArchivesStore.mjs'
+import {
+  createLocalResearchJob,
+  getLocalResearchJob,
+  listLocalResearchJobs,
+  patchLocalResearchJob,
+  removeLocalResearchJob,
+} from './researchJobsStore.mjs'
+import { triggerResearchJobOnce } from './researchJobRunner.mjs'
+import { logExecEvent, newExecTraceId } from './execLog.mjs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -337,6 +346,15 @@ function normalizeRunTriggerBody(upstream) {
 
 export function registerResearchRoutes(app) {
   const adminCfg = loadOpenClawAdminConfig(process.env)
+  async function resolveOpenclawJobIdOrNull(localJobId) {
+    const local = await getLocalResearchJob(localJobId)
+    if (!local) return { ok: false, status: 404, code: 'not_found', message: '任务不存在。' }
+    const ocid = String(local.openclawJobId || '').trim()
+    if (!ocid) {
+      return { ok: true, localJob: local, openclawJobId: '', needsProvision: true }
+    }
+    return { ok: true, localJob: local, openclawJobId: ocid, needsProvision: false }
+  }
 
   app.get('/api/research/presets', async (_req, res) => {
     try {
@@ -994,45 +1012,8 @@ export function registerResearchRoutes(app) {
 
   app.get('/api/research/jobs', async (req, res) => {
     try {
-      const r = await listJobs(adminCfg)
-      if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
-      // 上游 Admin 的列表字段命名不稳定：items / jobs / 直接数组等都兼容
-      const rawItems = Array.isArray(r.data?.items)
-        ? r.data.items
-        : Array.isArray(r.data?.jobs)
-          ? r.data.jobs
-          : Array.isArray(r.data)
-            ? r.data
-            : []
-
-      const mapped = rawItems.map((j) => ({
-        id: String(j.id || j.jobId || '').trim(),
-        name: String(j.name || '').trim(),
-        enabled: Boolean(j.enabled ?? true),
-        scheduleType: normalizeScheduleType(j.scheduleType || j?.schedule?.type),
-        scheduleValue: String(j.scheduleValue || j?.schedule?.value || '').trim(),
-        timezone: String(j.timezone || j.tz || 'Asia/Shanghai').trim(),
-        openclawJobId: String(j.id || j.jobId || '').trim(),
-        presetKey: String(j.preset || j.presetKey || 'ai_strategy_research_hourly').trim(),
-        saveDir: pickJobSaveDirFromUpstream(j),
-        lastRunId: String(j.lastRunId || '').trim(),
-        lastRunAt: j.lastRunAt || null,
-        lastRunStatus: String(j.lastRunStatus || '').trim(),
-        lastSummary: String(j.lastSummary || '').trim(),
-        createdAt: String(j.createdAt || '').trim() || '',
-        updatedAt: String(j.updatedAt || '').trim() || '',
-      }))
-      return ok(res, {
-        items: mapped,
-        total: Number(r.data?.total ?? mapped.length),
-        offset: Number(r.data?.offset ?? 0),
-        limit: Number(r.data?.limit ?? mapped.length),
-        hasMore: Boolean(r.data?.hasMore ?? false),
-        diagnostics:
-          mapped.length === 0 && r.data && typeof r.data === 'object'
-            ? { upstreamKeys: Object.keys(r.data).slice(0, 30) }
-            : undefined,
-      })
+      const items = await listLocalResearchJobs()
+      return ok(res, { items })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_list_error', msg)
@@ -1063,27 +1044,55 @@ export function registerResearchRoutes(app) {
       const content = String(b.content ?? '')
       const source = String(b.source || 'openclaw_push').trim() || 'openclaw_push'
       const pushedAt = b.pushedAt !== undefined ? Number(b.pushedAt) : undefined
+      const headerTraceId = String(req.headers['x-trace-id'] || '').trim()
+      const bodyTraceId = String(b.traceId || b.execTraceId || '').trim()
+      const traceId = bodyTraceId || headerTraceId || newExecTraceId('ingest')
 
       if (!runId) return bad(res, 400, 'invalid_body', 'runId 不能为空。')
       if (!presetKey) return bad(res, 400, 'invalid_body', 'presetKey 不能为空。')
       if (!content.trim()) return bad(res, 400, 'invalid_body', 'content 不能为空。')
 
       // 根据 jobId 回查 saveDir（不信任外部传入目录）
-      const jr = await listJobs(adminCfg)
-      if (!jr.ok) return bad(res, 502, jr.error.code, jr.error.message, jr.error.details)
-      const items = Array.isArray(jr.data?.items) ? jr.data.items : []
-      const upstream = items.find((j) => String(j?.id || j?.jobId || '').trim() === jobId) || null
-      if (!upstream) return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
-      const saveDir = pickJobSaveDirFromUpstream(upstream)
+      const localJob = await getLocalResearchJob(jobId)
+      if (!localJob) return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
+      const saveDir = String(localJob.saveDir || '').trim()
       if (!saveDir) {
         return bad(res, 400, 'missing_save_dir', '该任务未返回 saveDir，无法按项目目录落盘。')
       }
+
+      logExecEvent('info', 'research.ingest.received', {
+        traceId,
+        triggerSource: source,
+        status: 'received',
+        jobId,
+        openclawJobId: localJob.openclawJobId || '',
+        runId,
+        presetKey,
+        saveDir,
+        scheduleType: localJob.scheduleType,
+        scheduleValue: localJob.scheduleValue,
+        timezone: localJob.timezone,
+        contentLength: content.length,
+      })
 
       const filename = buildIngestRawMineFilename({ title, presetKey, runId, pushedAtMs: pushedAt })
       const relDir = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
       const relFile = path.join(relDir, filename)
       const absFile = path.join(SERVER_DATA_DIR, relFile)
       await writeUtf8FileEnsureDir(absFile, content)
+
+      logExecEvent('info', 'research.ingest.file_written', {
+        traceId,
+        triggerSource: source,
+        status: 'ok',
+        jobId,
+        runId,
+        presetKey,
+        saveDir,
+        filename,
+        rawFilePath: relFile.replace(/\\/g, '/'),
+        contentLength: content.length,
+      })
 
       const up = await upsertRawMineArchive({
         title: title || undefined,
@@ -1095,6 +1104,19 @@ export function registerResearchRoutes(app) {
         rawFilePath: relFile.replace(/\\/g, '/'),
       })
       if (!up.ok) return bad(res, 400, up.code, up.message, up.details)
+
+      logExecEvent('info', 'research.ingest.archive_upsert', {
+        traceId,
+        triggerSource: source,
+        status: 'ok',
+        jobId,
+        runId,
+        presetKey,
+        archiveId: up.archive.id,
+        archiveMode: up.mode,
+        filename,
+        rawFilePath: relFile.replace(/\\/g, '/'),
+      })
 
       // 仅返回相对路径；不暴露服务器绝对路径
       return ok(res, {
@@ -1108,9 +1130,15 @@ export function registerResearchRoutes(app) {
         filePath: relFile.replace(/\\/g, '/'),
         archiveId: up.archive.id,
         archiveMode: up.mode,
+        traceId,
       })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
+      logExecEvent('warn', 'research.ingest.failed', {
+        status: 'failed',
+        errorCode: 'research_ingest_raw_mine_error',
+        errorMessage: msg,
+      })
       return bad(res, 500, 'research_ingest_raw_mine_error', msg)
     }
   })
@@ -1171,40 +1199,18 @@ export function registerResearchRoutes(app) {
       if (!saveNorm.ok) {
         return bad(res, 400, saveNorm.code, saveNorm.message)
       }
-
-      const r = await createJob(adminCfg, {
-        presetKey,
+      // 任务定义真源：仅写入 story-forge-lab 本地 store；不要求立刻在 OpenClaw 创建任务
+      const job = await createLocalResearchJob({
         name,
-        message,
+        presetKey,
+        saveDir: saveNorm.saveDir,
         scheduleType,
         scheduleValue,
         timezone,
-        saveDir: saveNorm.saveDir,
-        // 兼容：部分 Admin 版本仅持久化 metadata.saveDir
-        metadata: { saveDir: saveNorm.saveDir },
+        enabled: true,
+        openclawJobId: '',
       })
-      if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
-      const jobId = String(r.data?.jobId || r.data?.id || '').trim()
-      return ok(res, {
-        job: {
-          id: jobId,
-          name: String(r.data?.name || name).trim(),
-          enabled: true,
-          scheduleType,
-          scheduleValue,
-          timezone,
-          openclawJobId: jobId,
-          presetKey,
-          saveDir: pickJobSaveDirFromUpstream(r.data || {}) || saveNorm.saveDir,
-          lastRunId: '',
-          lastRunAt: null,
-          lastRunStatus: '',
-          lastSummary: '',
-          createdAt: '',
-          updatedAt: '',
-        },
-        upstream: r.data,
-      })
+      return ok(res, { job, note: '已创建（任务定义已写入 story-forge-lab，本轮未同步创建 OpenClaw 任务；执行时将懒创建）。' })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_create_error', msg)
@@ -1231,18 +1237,16 @@ export function registerResearchRoutes(app) {
         if (!sn.ok) return bad(res, 400, sn.code, sn.message)
         saveDirOut = sn.saveDir
       }
-
-      const r = await updateJob(adminCfg, id, {
+      const r = await patchLocalResearchJob(id, {
         ...(enabled !== undefined ? { enabled } : {}),
         ...(name ? { name } : {}),
         ...(scheduleType ? { scheduleType } : {}),
         ...(scheduleValue ? { scheduleValue } : {}),
         ...(timezone ? { timezone } : {}),
         ...(saveDirOut !== undefined ? { saveDir: saveDirOut } : {}),
-        ...(saveDirOut !== undefined ? { metadata: { saveDir: saveDirOut } } : {}),
       })
-      if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
-      return ok(res, { upstream: r.data })
+      if (!r.ok) return bad(res, r.code === 'not_found' ? 404 : 400, r.code, r.message)
+      return ok(res, { job: r.job })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_patch_error', msg)
@@ -1252,16 +1256,17 @@ export function registerResearchRoutes(app) {
   app.post('/api/research/jobs/:id/run', async (req, res) => {
     try {
       const id = String(req.params.id || '').trim()
-      const r = await runJob(adminCfg, id)
-      if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
-      const norm = normalizeRunTriggerBody(r.data)
-      return ok(res, {
-        triggered: norm.triggered,
-        accepted: norm.accepted,
-        upstreamOk: norm.upstreamOk,
-        ...(norm.runId ? { runId: norm.runId } : {}),
-        upstream: norm.upstream,
+      const traceId = newExecTraceId('exec')
+      logExecEvent('info', 'research.manual.request', {
+        traceId,
+        triggerSource: 'manual',
+        status: 'received',
+        jobId: id,
       })
+      const r = await triggerResearchJobOnce({ jobId: id, adminCfg, source: 'manual', traceId })
+      if (!r.ok) return bad(res, r.status || 502, r.code, r.message, r.details)
+      const norm = normalizeRunTriggerBody(r.upstream)
+      return ok(res, { ...norm, localJobId: id, openclawJobId: r.openclawJobId, runId: r.runId || norm.runId || '' })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_run_error', msg)
@@ -1276,7 +1281,12 @@ export function registerResearchRoutes(app) {
       if (!jobId || !runId) {
         return bad(res, 400, 'invalid_params', 'jobId 与 runId 均不能为空。')
       }
-      const r = await getRunContent(adminCfg, jobId, runId)
+      const rr = await resolveOpenclawJobIdOrNull(jobId)
+      if (!rr.ok) return bad(res, rr.status, rr.code, rr.message)
+      if (rr.needsProvision) {
+        return bad(res, 400, 'job_not_provisioned', '该任务尚未在执行层创建（openclawJobId 为空）；请先手动运行一次以初始化执行层。')
+      }
+      const r = await getRunContent(adminCfg, rr.openclawJobId, runId)
       if (!r.ok) {
         const httpStatus = httpStatusFromOpenClawError(r.error)
         return bad(res, httpStatus, r.error.code, r.error.message, r.error.details)
@@ -1295,7 +1305,18 @@ export function registerResearchRoutes(app) {
       if (!jobId) {
         return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
       }
-      const r = await listJobRawMdFiles(adminCfg, jobId)
+      const rr = await resolveOpenclawJobIdOrNull(jobId)
+      if (!rr.ok) return bad(res, rr.status, rr.code, rr.message)
+      if (rr.needsProvision) {
+        return ok(res, {
+          jobId,
+          folderSource: 'openclaw_admin',
+          folderIsFallback: true,
+          files: [],
+          note: '该任务尚未在执行层创建（openclawJobId 为空）；此处为调试入口，先手动运行一次再看远端原矿。',
+        })
+      }
+      const r = await listJobRawMdFiles(adminCfg, rr.openclawJobId)
       if (!r.ok) {
         // eslint-disable-next-line no-console
         console.error('[research] remote-raw-md-files list upstream failed', {
@@ -1324,13 +1345,9 @@ export function registerResearchRoutes(app) {
       if (!jobId) {
         return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
       }
-
-      const jr = await listJobs(adminCfg)
-      if (!jr.ok) return bad(res, 502, jr.error.code, jr.error.message, jr.error.details)
-      const items = Array.isArray(jr.data?.items) ? jr.data.items : []
-      const upstream = items.find((j) => String(j?.id || j?.jobId || '').trim() === jobId) || null
-      if (!upstream) return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
-      const saveDir = pickJobSaveDirFromUpstream(upstream)
+      const localJob = await getLocalResearchJob(jobId)
+      if (!localJob) return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
+      const saveDir = String(localJob.saveDir || '').trim()
       if (!saveDir) return bad(res, 400, 'missing_save_dir', '该任务未返回 saveDir，无法定位本地原矿目录。')
 
       const relDir = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
@@ -1395,12 +1412,9 @@ export function registerResearchRoutes(app) {
         return bad(res, 400, 'invalid_file_id', 'fileId 非法。')
       }
 
-      const jr = await listJobs(adminCfg)
-      if (!jr.ok) return bad(res, 502, jr.error.code, jr.error.message, jr.error.details)
-      const items = Array.isArray(jr.data?.items) ? jr.data.items : []
-      const upstream = items.find((j) => String(j?.id || j?.jobId || '').trim() === jobId) || null
-      if (!upstream) return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
-      const saveDir = pickJobSaveDirFromUpstream(upstream)
+      const localJob = await getLocalResearchJob(jobId)
+      if (!localJob) return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
+      const saveDir = String(localJob.saveDir || '').trim()
       if (!saveDir) return bad(res, 400, 'missing_save_dir', '该任务未返回 saveDir，无法定位本地原矿目录。')
 
       const relDir = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
@@ -1438,7 +1452,12 @@ export function registerResearchRoutes(app) {
       if (!jobId || !fileId) {
         return bad(res, 400, 'invalid_params', 'jobId 与 fileId 均不能为空。')
       }
-      const r = await getJobRawMdFileContent(adminCfg, jobId, fileId)
+      const rr = await resolveOpenclawJobIdOrNull(jobId)
+      if (!rr.ok) return bad(res, rr.status, rr.code, rr.message)
+      if (rr.needsProvision) {
+        return bad(res, 400, 'job_not_provisioned', '该任务尚未在执行层创建（openclawJobId 为空）；请先手动运行一次以初始化执行层。')
+      }
+      const r = await getJobRawMdFileContent(adminCfg, rr.openclawJobId, fileId)
       if (!r.ok) {
         // eslint-disable-next-line no-console
         console.error('[research] remote-raw-md-files content upstream failed', {
@@ -1764,8 +1783,19 @@ export function registerResearchRoutes(app) {
     try {
       const id = String(req.params.id || '').trim()
       const limit = Number(req.query?.limit || 10)
+      const rr = await resolveOpenclawJobIdOrNull(id)
+      if (!rr.ok) return bad(res, rr.status, rr.code, rr.message)
+      if (rr.needsProvision) {
+        return ok(res, {
+          jobId: id,
+          limit,
+          count: 0,
+          runs: [],
+          note: '该任务尚未在执行层创建（openclawJobId 为空）；请先手动运行一次以初始化执行层。',
+        })
+      }
 
-      const r = await listRuns(adminCfg, id, limit)
+      const r = await listRuns(adminCfg, rr.openclawJobId, limit)
       if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
       return ok(res, r.data ?? {})
     } catch (e) {
@@ -1920,9 +1950,22 @@ export function registerResearchRoutes(app) {
   app.delete('/api/research/jobs/:id', async (req, res) => {
     try {
       const id = String(req.params.id || '').trim()
-      const r = await deleteJob(adminCfg, id)
-      if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
-      return ok(res, { upstream: r.data })
+      const local = await getLocalResearchJob(id)
+      const rm = await removeLocalResearchJob(id)
+      if (!rm.ok) return bad(res, rm.code === 'not_found' ? 404 : 400, rm.code, rm.message)
+      // 兼容：若已有执行层 jobId，尝试清理 Admin（失败不影响本地删除）
+      if (local?.openclawJobId) {
+        const rr = await deleteJob(adminCfg, local.openclawJobId)
+        if (!rr.ok) {
+          console.warn('[research] delete local job ok, but admin delete failed', {
+            localJobId: id,
+            openclawJobId: local.openclawJobId,
+            code: rr.error?.code,
+            message: rr.error?.message,
+          })
+        }
+      }
+      return ok(res, { job: rm.job })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_delete_error', msg)

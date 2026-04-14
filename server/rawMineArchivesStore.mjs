@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deriveRawMineArchiveJsonFromMarkdown } from './deriveRawMineArchiveJson.mjs'
+import { logExecEvent } from './execLog.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DATA_PATH = path.join(__dirname, 'data', 'rawMineArchives.json')
@@ -260,6 +261,19 @@ export async function upsertRawMineArchive(body) {
     )
     doc.items[idx] = next
     await writeDoc(doc)
+    logExecEvent('info', 'research.raw_mine.archive_upsert', {
+      traceId: body && typeof body === 'object' ? String(body.traceId || body.execTraceId || '').trim() || undefined : undefined,
+      triggerSource: body && typeof body === 'object' ? String(body.source || '').trim() || undefined : undefined,
+      status: 'ok',
+      archiveMode: 'updated',
+      archiveId: next.id,
+      jobId,
+      runId,
+      presetKey,
+      filename: undefined,
+      rawFilePath: rawFilePath,
+      contentLength: rawMarkdown.length,
+    })
     return { ok: true, mode: 'updated', archive: next }
   }
 
@@ -282,5 +296,17 @@ export async function upsertRawMineArchive(body) {
   )
   doc.items.push(row)
   await writeDoc(doc)
+  logExecEvent('info', 'research.raw_mine.archive_upsert', {
+    traceId: body && typeof body === 'object' ? String(body.traceId || body.execTraceId || '').trim() || undefined : undefined,
+    triggerSource: body && typeof body === 'object' ? String(body.source || '').trim() || undefined : undefined,
+    status: 'ok',
+    archiveMode: 'created',
+    archiveId: row.id,
+    jobId,
+    runId,
+    presetKey,
+    rawFilePath,
+    contentLength: rawMarkdown.length,
+  })
   return { ok: true, mode: 'created', archive: row }
 }

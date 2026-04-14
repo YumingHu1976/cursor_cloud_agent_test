@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import http from 'node:http'
 import { createMiningStorage } from './miningStorage.mjs'
 import { registerResearchRoutes } from './researchApi.mjs'
+import { startResearchScheduler } from './researchScheduler.mjs'
 import {
   loadOpenClawConfig,
   mapCallbackPayload,
@@ -116,6 +117,7 @@ const openclawCfg = loadOpenClawConfig(process.env)
 // -----------------------------------------------------------------------------
 
 registerResearchRoutes(app)
+startResearchScheduler({ logger: console })
 
 function ok(res, data) {
   return res.json({ ok: true, data })

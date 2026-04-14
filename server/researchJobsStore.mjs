@@ -1,0 +1,191 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const DATA_PATH = path.join(__dirname, 'data', 'researchJobs.json')
+
+function nowIso() {
+  return new Date().toISOString()
+}
+
+async function ensureDirForFile(filePath) {
+  await fs.mkdir(path.dirname(filePath), { recursive: true })
+}
+
+async function atomicWriteJson(filePath, data) {
+  await ensureDirForFile(filePath)
+  const tmp = `${filePath}.tmp`
+  const json = JSON.stringify(data, null, 2)
+  await fs.writeFile(tmp, json, 'utf8')
+  try {
+    await fs.rm(filePath, { force: true })
+  } catch {
+    /* ignore */
+  }
+  try {
+    await fs.rename(tmp, filePath)
+  } catch {
+    await fs.copyFile(tmp, filePath)
+    await fs.rm(tmp, { force: true })
+  }
+}
+
+function newId() {
+  return `rj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+}
+
+async function readDoc() {
+  try {
+    const raw = await fs.readFile(DATA_PATH, 'utf8')
+    const j = JSON.parse(raw)
+    const version = typeof j?.version === 'number' ? j.version : 1
+    const items = Array.isArray(j?.items) ? j.items : []
+    return { version, items }
+  } catch (e) {
+    if (e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT') {
+      return { version: 1, items: [] }
+    }
+    throw e
+  }
+}
+
+async function writeDoc(doc) {
+  await atomicWriteJson(DATA_PATH, { version: 1, items: doc.items })
+}
+
+function normalizeScheduleType(x) {
+  const s = String(x || '').trim()
+  return s === 'every' ? 'every' : s === 'at' ? 'at' : 'cron'
+}
+
+function normalizeJob(raw, t) {
+  const id = String(raw?.id || '').trim()
+  return {
+    id,
+    name: String(raw?.name || '').trim(),
+    presetKey: String(raw?.presetKey || '').trim(),
+    saveDir: String(raw?.saveDir || '').trim(),
+    scheduleType: normalizeScheduleType(raw?.scheduleType),
+    scheduleValue: String(raw?.scheduleValue || '').trim(),
+    timezone: String(raw?.timezone || '').trim() || 'Asia/Shanghai',
+    enabled: raw?.enabled === false ? false : true,
+    /** 执行层 job id（OpenClaw Admin/Cron）；可为空，首次运行时懒创建 */
+    openclawJobId: String(raw?.openclawJobId || '').trim() || '',
+    /** 调度真源（Story Forge）运行元数据：用于去重、防抖、排障 */
+    lastTriggeredAt: raw?.lastTriggeredAt || null,
+    lastTriggerStatus: String(raw?.lastTriggerStatus || '').trim() || '',
+    lastTriggerError: String(raw?.lastTriggerError || '').trim() || '',
+    /** cron 去重：记录最近一次触发对应的 “分钟 key”（按任务时区计算） */
+    lastCronMinuteKey: String(raw?.lastCronMinuteKey || '').trim() || '',
+    /** 最小租约：避免短时间重复触发（单进程足够；非分布式锁） */
+    schedulerLeaseUntil: raw?.schedulerLeaseUntil || null,
+    lastRunId: String(raw?.lastRunId || '').trim() || '',
+    lastRunAt: raw?.lastRunAt || null,
+    lastRunStatus: String(raw?.lastRunStatus || '').trim() || '',
+    lastSummary: String(raw?.lastSummary || '').trim() || '',
+    createdAt: String(raw?.createdAt || t).trim(),
+    updatedAt: String(raw?.updatedAt || t).trim(),
+  }
+}
+
+export async function listLocalResearchJobs() {
+  const { items } = await readDoc()
+  const t = nowIso()
+  const out = items.map((x) => normalizeJob(x, t))
+  return out.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+}
+
+export async function getLocalResearchJob(id) {
+  const want = String(id || '').trim()
+  if (!want) return null
+  const { items } = await readDoc()
+  const row = items.find((x) => String(x?.id || '').trim() === want)
+  return row ? normalizeJob(row, nowIso()) : null
+}
+
+export async function createLocalResearchJob(input) {
+  const t = nowIso()
+  const row = normalizeJob(
+    {
+      id: newId(),
+      name: input?.name,
+      presetKey: input?.presetKey,
+      saveDir: input?.saveDir,
+      scheduleType: input?.scheduleType,
+      scheduleValue: input?.scheduleValue,
+      timezone: input?.timezone,
+      enabled: input?.enabled,
+      openclawJobId: input?.openclawJobId,
+      createdAt: t,
+      updatedAt: t,
+    },
+    t,
+  )
+  const doc = await readDoc()
+  doc.items.push(row)
+  await writeDoc(doc)
+  return row
+}
+
+export async function patchLocalResearchJob(id, patch) {
+  const want = String(id || '').trim()
+  if (!want) return { ok: false, code: 'invalid_id', message: 'id 不能为空。' }
+  const doc = await readDoc()
+  const idx = doc.items.findIndex((x) => String(x?.id || '').trim() === want)
+  if (idx < 0) return { ok: false, code: 'not_found', message: '任务不存在。' }
+  const cur = normalizeJob(doc.items[idx], nowIso())
+  const t = nowIso()
+  const next = normalizeJob(
+    {
+      ...cur,
+      ...(patch && typeof patch === 'object' ? patch : {}),
+      updatedAt: t,
+    },
+    t,
+  )
+  doc.items[idx] = next
+  await writeDoc(doc)
+  return { ok: true, job: next }
+}
+
+export async function setLocalResearchJobOpenclawJobId(id, openclawJobId) {
+  return patchLocalResearchJob(id, { openclawJobId: String(openclawJobId || '').trim() })
+}
+
+export async function updateLocalResearchJobAfterRun(id, runUpdate) {
+  const patch = {}
+  if (runUpdate && typeof runUpdate === 'object') {
+    if (typeof runUpdate.lastRunId === 'string') patch.lastRunId = runUpdate.lastRunId
+    if (runUpdate.lastRunAt !== undefined) patch.lastRunAt = runUpdate.lastRunAt
+    if (typeof runUpdate.lastRunStatus === 'string') patch.lastRunStatus = runUpdate.lastRunStatus
+    if (typeof runUpdate.lastSummary === 'string') patch.lastSummary = runUpdate.lastSummary
+  }
+  return patchLocalResearchJob(id, patch)
+}
+
+export async function updateLocalResearchJobSchedulerMeta(id, meta) {
+  const patch = {}
+  if (meta && typeof meta === 'object') {
+    if (meta.lastTriggeredAt !== undefined) patch.lastTriggeredAt = meta.lastTriggeredAt
+    if (typeof meta.lastTriggerStatus === 'string') patch.lastTriggerStatus = meta.lastTriggerStatus
+    if (typeof meta.lastTriggerError === 'string') patch.lastTriggerError = meta.lastTriggerError
+    if (typeof meta.lastCronMinuteKey === 'string') patch.lastCronMinuteKey = meta.lastCronMinuteKey
+    if (meta.schedulerLeaseUntil !== undefined) patch.schedulerLeaseUntil = meta.schedulerLeaseUntil
+  }
+  return patchLocalResearchJob(id, patch)
+}
+
+export async function removeLocalResearchJob(id) {
+  const want = String(id || '').trim()
+  if (!want) return { ok: false, code: 'invalid_id', message: 'id 不能为空。' }
+  const doc = await readDoc()
+  const idx = doc.items.findIndex((x) => String(x?.id || '').trim() === want)
+  if (idx < 0) return { ok: false, code: 'not_found', message: '任务不存在。' }
+  const [deleted] = doc.items.splice(idx, 1)
+  await writeDoc(doc)
+  return { ok: true, job: normalizeJob(deleted, nowIso()) }
+}
+
+export const researchJobsDataPath = DATA_PATH
+

@@ -57,10 +57,17 @@ export type ResearchJob = {
   scheduleType: 'cron' | 'every' | 'at'
   scheduleValue: string
   timezone: string
-  openclawJobId: string
+  /** 执行层 jobId（OpenClaw）；首次运行时可能为空 */
+  openclawJobId?: string
   presetKey: string
   /** 目录分组标识（相对语义）；由 OpenClaw Admin 解析为 workspace 下路径，勿填服务器绝对路径 */
   saveDir: string
+  /** 调度真源（Story Forge）元信息：用于排障与去重；字段可能为空（旧数据）。 */
+  lastTriggeredAt?: string | null
+  lastTriggerStatus?: string
+  lastTriggerError?: string
+  lastCronMinuteKey?: string
+  schedulerLeaseUntil?: string | null
   lastRunId: string
   lastRunAt: string | null
   lastRunStatus: string
