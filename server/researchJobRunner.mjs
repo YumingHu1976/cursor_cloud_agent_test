@@ -37,6 +37,13 @@ function shouldAssumeAcceptedOnTriggerError(err) {
   return false
 }
 
+function readOpenClawTriggerTimeoutMs(env) {
+  const raw = Number(String(env?.OPENCLAW_ADMIN_TRIGGER_TIMEOUT_MS || '').trim())
+  if (!Number.isFinite(raw)) return 15_000
+  // 触发应尽量快返回，但也要给内网 Admin 一点余量；避免把“慢但正常”误判成超时
+  return Math.min(120_000, Math.max(1_000, Math.floor(raw)))
+}
+
 /**
  * 复用“手动运行一次”的服务端执行路径：
  * - job 定义真源在 Story Forge（本地 store）
@@ -49,6 +56,7 @@ export async function triggerResearchJobOnce(p) {
   const adminCfg = p?.adminCfg || loadOpenClawAdminConfig(process.env)
   const triggerSource = String(p?.source || 'manual').trim() || 'manual'
   const traceId = String(p?.traceId || '').trim() || newExecTraceId('exec')
+  const triggerTimeoutMs = readOpenClawTriggerTimeoutMs(process.env)
 
   const local = await getLocalResearchJob(jobId)
   if (!local) {
@@ -298,7 +306,7 @@ export async function triggerResearchJobOnce(p) {
     openclawJobId,
   })
   // 触发应尽快返回；避免因网关/反代卡住导致调用方误以为“没受理”
-  const r = await runJob(adminCfg, openclawJobId, { traceId, timeoutMs: 8000 })
+  const r = await runJob(adminCfg, openclawJobId, { traceId, timeoutMs: triggerTimeoutMs })
   if (!r.ok) {
     // 如果是“可能已受理但返回异常”，不要把任务标为 failed；保持 queued 等回调定案
     if (shouldAssumeAcceptedOnTriggerError(r.error)) {
@@ -306,6 +314,7 @@ export async function triggerResearchJobOnce(p) {
       const reqUrl = 'url' in det ? String(det.url || '') : ''
       const respPreview = 'responseTextPreview' in det ? String(det.responseTextPreview || '') : ''
       const upstreamTraceId = 'traceId' in det ? String(det.traceId || '') : ''
+      const errMsg = String(r.error?.message || '').trim()
 
       await updateLocalResearchJobSchedulerMeta(jobId, {
         lastTriggerStatus: 'queued',
@@ -313,7 +322,11 @@ export async function triggerResearchJobOnce(p) {
         lastTriggerErrorStage: 'openclaw_admin_trigger_run_ambiguous',
         lastTriggerErrorCode: String(r.error?.code || ''),
         ...(reqUrl ? { lastTriggerRequestUrl: reqUrl } : {}),
-        ...(respPreview ? { lastTriggerResponseBodyPreview: respPreview } : {}),
+        ...(respPreview
+          ? { lastTriggerResponseBodyPreview: respPreview }
+          : errMsg
+            ? { lastTriggerResponseBodyPreview: errMsg }
+            : {}),
         ...(upstreamTraceId ? { lastTriggerTraceId: upstreamTraceId } : {}),
       })
       await updateLocalResearchJobExecStatus(jobId, {
