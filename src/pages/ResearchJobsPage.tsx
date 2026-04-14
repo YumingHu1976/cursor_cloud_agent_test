@@ -53,10 +53,12 @@ import {
   getMiningPromptCandidate,
   getRemoteRawMdContent,
   getResearchRunContent,
+  getLocalRawMdContent,
   listCorpusSources,
   listEvaluationBenchmarkSets,
   listJobs,
   listMiningPresets,
+  listLocalRawMdFiles,
   listRemoteRawMdFiles,
   listResearchPresets,
   listRuns,
@@ -82,6 +84,7 @@ import {
   type RemoteRawMdContentPayload,
   type RemoteRawMdFileRow,
   type RemoteRawMdListPayload,
+  type LocalRawMdListPayload,
   type ResearchJob,
   type ResearchPresetMeta,
   type ResearchRunContentPayload,
@@ -191,7 +194,7 @@ function formatRemoteBytes(n: unknown): string {
   return `${(x / (1024 * 1024)).toFixed(2)} MB`
 }
 
-function remoteFilesFromPayload(d: RemoteRawMdListPayload | null): RemoteRawMdFileRow[] {
+function remoteFilesFromPayload(d: RemoteRawMdListPayload | LocalRawMdListPayload | null): RemoteRawMdFileRow[] {
   const files = d?.files
   if (!Array.isArray(files)) return []
   const out: RemoteRawMdFileRow[] = []
@@ -310,6 +313,7 @@ export function ResearchJobsPage(props: {
   const [remotePreviewErr, setRemotePreviewErr] = useState('')
   const [remotePreviewPayload, setRemotePreviewPayload] = useState<RemoteRawMdContentPayload | null>(null)
   const [remoteMdView, setRemoteMdView] = useState<RunBodyView>('render')
+  const [rawMineSource, setRawMineSource] = useState<'local' | 'admin'>('local')
 
   const [miningPresetsAll, setMiningPresetsAll] = useState<MiningPreset[]>([])
   const [miningPresetsListLoadOk, setMiningPresetsListLoadOk] = useState(false)
@@ -774,7 +778,7 @@ export function ResearchJobsPage(props: {
     setRemoteRawLoading(true)
     setRemoteRawErr('')
     void (async () => {
-      const r = await listRemoteRawMdFiles(jobId)
+      const r = rawMineSource === 'admin' ? await listRemoteRawMdFiles(jobId) : await listLocalRawMdFiles(jobId)
       if (cancelled) return
       if (selectedIdRef.current !== jobId) return
       setRemoteRawLoading(false)
@@ -789,7 +793,7 @@ export function ResearchJobsPage(props: {
     return () => {
       cancelled = true
     }
-  }, [remoteRawOpen, selected?.id])
+  }, [remoteRawOpen, selected?.id, rawMineSource])
 
   useEffect(() => {
     if (!runsSorted.length) {
@@ -2092,14 +2096,14 @@ export function ResearchJobsPage(props: {
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-cyan-200/75">第 2 步</div>
-                    <div className="mt-0.5 text-sm font-semibold text-white">正文与远端原矿</div>
+                    <div className="mt-0.5 text-sm font-semibold text-white">正文与原矿文件（本地真源）</div>
                     <p className="mt-1 max-w-xl text-[11px] leading-relaxed text-white/48">
-                      与下方 run 正文并列使用；展开后浏览 Admin 目录中的 .md。
+                      主读源为 story-forge-lab 本机落盘的原矿 .md；OpenClaw Admin 仅保留为调试入口。
                     </p>
                   </div>
                   <button
                     type="button"
-                    title="列出 OpenClaw Admin 上该任务安全目录内的 .md，并可选中预览正文（与本地 RawMineArchive 无关）"
+                    title="列出本机项目目录下的原矿 .md，并可选中预览正文"
                     className={[
                       'shrink-0 rounded-lg px-4 py-2.5 text-sm font-semibold transition',
                       remoteRawOpen
@@ -2119,7 +2123,7 @@ export function ResearchJobsPage(props: {
                       })
                     }}
                   >
-                    {remoteRawOpen ? '收起远端原矿' : '查看远端原矿'}
+                    {remoteRawOpen ? '收起原矿文件' : '查看原矿文件'}
                   </button>
                 </div>
               </div>
@@ -2130,7 +2134,28 @@ export function ResearchJobsPage(props: {
                   className="rounded-xl border border-amber-500/25 bg-amber-950/20 p-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="text-sm font-semibold text-amber-100/95">远端原矿（OpenClaw Admin）</div>
+                    <div className="text-sm font-semibold text-amber-100/95">
+                      原矿文件（{rawMineSource === 'local' ? 'story-forge-lab 本地真源' : '调试：OpenClaw Admin 目录'}）
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="flex items-center gap-2 text-[11px] text-white/60">
+                        <span>来源</span>
+                        <select
+                          className="rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-white/80 outline-none focus:border-white/25"
+                          value={rawMineSource}
+                          onChange={(e) => {
+                            const v = e.target.value === 'admin' ? 'admin' : 'local'
+                            setRawMineSource(v)
+                            setRemotePreviewId(null)
+                            setRemotePreviewPayload(null)
+                            setRemotePreviewErr('')
+                            setRemoteCheckedIds(new Set())
+                          }}
+                        >
+                          <option value="local">本地真源（story-forge-lab）</option>
+                          <option value="admin">调试（OpenClaw Admin）</option>
+                        </select>
+                      </label>
                     <button
                       type="button"
                       className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-white/80 hover:bg-white/10"
@@ -2141,7 +2166,10 @@ export function ResearchJobsPage(props: {
                         setRemoteRawErr('')
                         void (async () => {
                           try {
-                            const r = await listRemoteRawMdFiles(jobId)
+                            const r =
+                              rawMineSource === 'admin'
+                                ? await listRemoteRawMdFiles(jobId)
+                                : await listLocalRawMdFiles(jobId)
                             if (selectedIdRef.current !== jobId) return
                             if (!r.ok) {
                               setRemoteRawErr(`${r.error.code}: ${r.error.message}`)
@@ -2159,9 +2187,12 @@ export function ResearchJobsPage(props: {
                     >
                       刷新列表
                     </button>
+                    </div>
                   </div>
                   <p className="mt-1 text-[11px] leading-relaxed text-white/45">
-                    数据源为 Admin 远端目录，与本地 RawMineArchive 归档无关；多选仅保存在当前页内存。
+                    {rawMineSource === 'local'
+                      ? '默认读取 story-forge-lab 已落盘的项目原矿文件（OpenClaw push → ingest → 落盘）。'
+                      : '调试入口：读取 OpenClaw Admin 目录（旧链路），仅用于对账。'}
                   </p>
                   {remoteRawListMatchesJob &&
                   typeof remoteRawList?.folderSource === 'string' &&
@@ -2195,6 +2226,7 @@ export function ResearchJobsPage(props: {
                             type="button"
                             className="rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-white/75 hover:bg-white/10"
                             onClick={() => {
+                              if (rawMineSource !== 'admin') return
                               const ids = remoteFilesFromPayload(remoteRawList).map((f) => f.id)
                               const cap = Math.max(0, SMELT_COMBINED_MAX_FILES - corpusCheckedPaths.size)
                               if (cap === 0) {
@@ -2211,6 +2243,7 @@ export function ResearchJobsPage(props: {
                               setFilePickLimitErr('')
                               setRemoteCheckedIds(new Set(ids))
                             }}
+                            disabled={rawMineSource !== 'admin'}
                           >
                             全选当前列表
                           </button>
@@ -2236,7 +2269,10 @@ export function ResearchJobsPage(props: {
                                     setRemoteMdView('render')
                                     setRemotePreviewLoading(true)
                                     void (async () => {
-                                      const r = await getRemoteRawMdContent(jobId, fileId)
+                                      const r =
+                                        rawMineSource === 'admin'
+                                          ? await getRemoteRawMdContent(jobId, fileId)
+                                          : await getLocalRawMdContent(jobId, fileId)
                                       if (selectedIdRef.current !== jobId) {
                                         setRemotePreviewLoading(false)
                                         return
@@ -2260,29 +2296,31 @@ export function ResearchJobsPage(props: {
                                     active ? 'border-amber-400/40 bg-amber-500/15' : 'border-white/10 bg-black/20 hover:bg-black/35',
                                   ].join(' ')}
                                 >
-                                  <input
-                                    type="checkbox"
-                                    className="mt-1 shrink-0"
-                                    checked={remoteCheckedIds.has(f.id)}
-                                    onChange={() => {
-                                      setRemoteCheckedIds((prev) => {
-                                        const next = new Set(prev)
-                                        if (next.has(f.id)) {
-                                          next.delete(f.id)
+                                  {rawMineSource === 'admin' ? (
+                                    <input
+                                      type="checkbox"
+                                      className="mt-1 shrink-0"
+                                      checked={remoteCheckedIds.has(f.id)}
+                                      onChange={() => {
+                                        setRemoteCheckedIds((prev) => {
+                                          const next = new Set(prev)
+                                          if (next.has(f.id)) {
+                                            next.delete(f.id)
+                                            setFilePickLimitErr('')
+                                            return next
+                                          }
+                                          if (corpusCheckedPaths.size + next.size + 1 > SMELT_COMBINED_MAX_FILES) {
+                                            setFilePickLimitErr(SMELT_PICK_LIMIT_HINT)
+                                            return prev
+                                          }
+                                          next.add(f.id)
                                           setFilePickLimitErr('')
                                           return next
-                                        }
-                                        if (corpusCheckedPaths.size + next.size + 1 > SMELT_COMBINED_MAX_FILES) {
-                                          setFilePickLimitErr(SMELT_PICK_LIMIT_HINT)
-                                          return prev
-                                        }
-                                        next.add(f.id)
-                                        setFilePickLimitErr('')
-                                        return next
-                                      })
-                                    }}
-                                    onClick={(e) => e.stopPropagation()}
-                                  />
+                                        })
+                                      }}
+                                      onClick={(e) => e.stopPropagation()}
+                                    />
+                                  ) : null}
                                   <div className="min-w-0 flex-1">
                                     <div className="font-medium text-white/90">{f.name || f.id}</div>
                                     <div className="mt-0.5 text-[11px] text-white/45">

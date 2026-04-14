@@ -52,8 +52,12 @@ import {
   createRawMineArchive,
   getRawMineArchiveById,
   listRawMineArchivesMeta,
+  upsertRawMineArchive,
   updateRawMineArchive,
 } from './rawMineArchivesStore.mjs'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   createUserEvaluationBenchmarkSet,
   deleteEvaluationBenchmarkSet,
@@ -139,6 +143,45 @@ function bad(res, status, code, message, details) {
 function normalizeScheduleType(x) {
   const s = String(x || '').trim()
   return s === 'every' ? 'every' : s === 'at' ? 'at' : 'cron'
+}
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const SERVER_DATA_DIR = path.join(__dirname, 'data')
+
+function readBearerToken(req) {
+  const h = req?.headers?.authorization
+  if (typeof h !== 'string') return ''
+  const m = /^Bearer\s+(.+)\s*$/i.exec(h)
+  return m ? String(m[1] || '').trim() : ''
+}
+
+function sanitizeFilenameBase(s) {
+  return String(s || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80)
+}
+
+function buildIngestRawMineFilename({ title, presetKey, runId, pushedAtMs }) {
+  const d = pushedAtMs ? new Date(Number(pushedAtMs)) : new Date()
+  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`
+  const base = sanitizeFilenameBase(title) || sanitizeFilenameBase(presetKey) || 'raw-mine'
+  const runShort =
+    String(runId || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '')
+      .slice(0, 14) || 'run'
+  const rand = Math.random().toString(36).slice(2, 6)
+  return `ingest-${stamp}-${base}-${runShort}-${rand}.md`
+}
+
+async function writeUtf8FileEnsureDir(filePathAbs, content) {
+  await fs.mkdir(path.dirname(filePathAbs), { recursive: true })
+  await fs.writeFile(filePathAbs, String(content ?? ''), 'utf8')
 }
 
 const SMELT_DRAFT_MAX_FILES = 20
@@ -984,6 +1027,82 @@ export function registerResearchRoutes(app) {
     }
   })
 
+  /**
+   * OpenClaw push：任务完成后将最终 markdown 主动推送到 Story Forge（本服务）。
+   * - Story Forge 根据 jobId 回查任务 saveDir，并按 saveDir+jobId 落盘为本地 .md 真身
+   * - 同时 upsert RawMineArchive 记录，保证“真身文件”与“档案记录”一致
+   */
+  app.post('/api/research/jobs/:jobId/ingest-raw-mine', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '').trim()
+      if (!jobId) return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
+
+      const ingestToken = String(process.env.STORYFORGE_INGEST_TOKEN || '').trim()
+      if (ingestToken) {
+        const tok = readBearerToken(req)
+        if (!tok) return bad(res, 401, 'missing_token', '缺少 Bearer token。')
+        if (tok !== ingestToken) return bad(res, 403, 'invalid_token', 'token 无效。')
+      }
+
+      const b = req.body && typeof req.body === 'object' ? req.body : {}
+      const runId = String(b.runId || '').trim()
+      const title = typeof b.title === 'string' ? b.title.trim() : ''
+      const presetKey = String(b.presetKey || '').trim()
+      const content = String(b.content ?? '')
+      const source = String(b.source || 'openclaw_push').trim() || 'openclaw_push'
+      const pushedAt = b.pushedAt !== undefined ? Number(b.pushedAt) : undefined
+
+      if (!runId) return bad(res, 400, 'invalid_body', 'runId 不能为空。')
+      if (!presetKey) return bad(res, 400, 'invalid_body', 'presetKey 不能为空。')
+      if (!content.trim()) return bad(res, 400, 'invalid_body', 'content 不能为空。')
+
+      // 根据 jobId 回查 saveDir（不信任外部传入目录）
+      const jr = await listJobs(adminCfg)
+      if (!jr.ok) return bad(res, 502, jr.error.code, jr.error.message, jr.error.details)
+      const items = Array.isArray(jr.data?.items) ? jr.data.items : []
+      const upstream = items.find((j) => String(j?.id || j?.jobId || '').trim() === jobId) || null
+      if (!upstream) return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
+      const saveDir = pickJobSaveDirFromUpstream(upstream)
+      if (!saveDir) {
+        return bad(res, 400, 'missing_save_dir', '该任务未返回 saveDir，无法按项目目录落盘。')
+      }
+
+      const filename = buildIngestRawMineFilename({ title, presetKey, runId, pushedAtMs: pushedAt })
+      const relDir = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
+      const relFile = path.join(relDir, filename)
+      const absFile = path.join(SERVER_DATA_DIR, relFile)
+      await writeUtf8FileEnsureDir(absFile, content)
+
+      const up = await upsertRawMineArchive({
+        title: title || undefined,
+        presetKey,
+        jobId,
+        runId,
+        rawMarkdown: content,
+        source,
+        rawFilePath: relFile.replace(/\\/g, '/'),
+      })
+      if (!up.ok) return bad(res, 400, up.code, up.message, up.details)
+
+      // 仅返回相对路径；不暴露服务器绝对路径
+      return ok(res, {
+        ok: true,
+        jobId,
+        runId,
+        presetKey,
+        title: title || up.archive.title,
+        saveDir,
+        filename,
+        filePath: relFile.replace(/\\/g, '/'),
+        archiveId: up.archive.id,
+        archiveMode: up.mode,
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_ingest_raw_mine_error', msg)
+    }
+  })
+
   app.get('/api/research/cron/status', async (_req, res) => {
     try {
       const r = await getCronStatus(adminCfg)
@@ -1180,6 +1299,119 @@ export function registerResearchRoutes(app) {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_remote_raw_md_list_error', msg)
+    }
+  })
+
+  /**
+   * 本地原矿 md 列表（Story Forge 真源）：列出 server/data/research_projects/<saveDir>/jobs/<jobId>/raw/*.md
+   * 返回结构尽量与 remote-raw-md-files 对齐，便于前端最小切换。
+   */
+  app.get('/api/research/jobs/:jobId/local-raw-md-files', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '').trim()
+      if (!jobId) {
+        return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
+      }
+
+      const jr = await listJobs(adminCfg)
+      if (!jr.ok) return bad(res, 502, jr.error.code, jr.error.message, jr.error.details)
+      const items = Array.isArray(jr.data?.items) ? jr.data.items : []
+      const upstream = items.find((j) => String(j?.id || j?.jobId || '').trim() === jobId) || null
+      if (!upstream) return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
+      const saveDir = pickJobSaveDirFromUpstream(upstream)
+      if (!saveDir) return bad(res, 400, 'missing_save_dir', '该任务未返回 saveDir，无法定位本地原矿目录。')
+
+      const relDir = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
+      const absDir = path.join(SERVER_DATA_DIR, relDir)
+      let entries = []
+      try {
+        entries = await fs.readdir(absDir, { withFileTypes: true })
+      } catch (e) {
+        if (e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT') {
+          return ok(res, {
+            jobId,
+            folderPath: relDir.replace(/\\/g, '/'),
+            folderSource: 'story_forge_local',
+            folderIsFallback: false,
+            files: [],
+          })
+        }
+        throw e
+      }
+
+      const files = []
+      for (const ent of entries) {
+        if (!ent || ent.isDirectory()) continue
+        const name = String(ent.name || '')
+        if (!name.toLowerCase().endsWith('.md')) continue
+        const abs = path.join(absDir, name)
+        try {
+          const st = await fs.stat(abs)
+          files.push({
+            id: name,
+            name,
+            relativePath: name,
+            size: typeof st.size === 'number' ? st.size : 0,
+            modifiedAt: st.mtime ? new Date(st.mtime).toISOString() : '',
+          })
+        } catch {
+          /* skip unreadable */
+        }
+      }
+      files.sort((a, b) => String(b.modifiedAt).localeCompare(String(a.modifiedAt)))
+      return ok(res, {
+        jobId,
+        saveDir,
+        folderPath: relDir.replace(/\\/g, '/'),
+        folderSource: 'story_forge_local',
+        folderIsFallback: false,
+        files,
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_local_raw_md_list_error', msg)
+    }
+  })
+
+  /** 本地原矿 md 正文（Story Forge 真源） */
+  app.get('/api/research/jobs/:jobId/local-raw-md-files/:fileId/content', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '').trim()
+      const fileId = String(req.params.fileId || '').trim()
+      if (!jobId || !fileId) return bad(res, 400, 'invalid_params', 'jobId 与 fileId 均不能为空。')
+      if (fileId.includes('/') || fileId.includes('\\') || fileId.includes('..')) {
+        return bad(res, 400, 'invalid_file_id', 'fileId 非法。')
+      }
+
+      const jr = await listJobs(adminCfg)
+      if (!jr.ok) return bad(res, 502, jr.error.code, jr.error.message, jr.error.details)
+      const items = Array.isArray(jr.data?.items) ? jr.data.items : []
+      const upstream = items.find((j) => String(j?.id || j?.jobId || '').trim() === jobId) || null
+      if (!upstream) return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
+      const saveDir = pickJobSaveDirFromUpstream(upstream)
+      if (!saveDir) return bad(res, 400, 'missing_save_dir', '该任务未返回 saveDir，无法定位本地原矿目录。')
+
+      const relDir = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
+      const absDir = path.join(SERVER_DATA_DIR, relDir)
+      const absFile = path.join(absDir, fileId)
+      const resolvedDir = path.resolve(absDir)
+      const resolvedFile = path.resolve(absFile)
+      if (!resolvedFile.startsWith(resolvedDir + path.sep) && resolvedFile !== resolvedDir) {
+        return bad(res, 400, 'invalid_file_id', 'fileId 越界。')
+      }
+      const content = await fs.readFile(resolvedFile, 'utf8')
+      return ok(res, {
+        jobId,
+        fileId,
+        name: fileId,
+        content,
+        contentSource: 'story_forge_local',
+      })
+    } catch (e) {
+      const code = e && typeof e === 'object' && 'code' in e ? String(e.code) : ''
+      if (code === 'ENOENT') return bad(res, 404, 'not_found', '未找到该本地原矿文件。')
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_local_raw_md_content_error', msg)
     }
   })
 

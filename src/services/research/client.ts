@@ -309,6 +309,29 @@ export async function getRemoteRawMdContent(
   )
 }
 
+/** 本地原矿真源：GET /api/research/jobs/:jobId/local-raw-md-files */
+export type LocalRawMdListPayload = RemoteRawMdListPayload & {
+  saveDir?: string
+}
+
+/** 本地原矿真源：GET /api/research/jobs/:jobId/local-raw-md-files/:fileId/content */
+export type LocalRawMdContentPayload = RemoteRawMdContentPayload
+
+export async function listLocalRawMdFiles(
+  jobId: string,
+): Promise<ApiResp<LocalRawMdListPayload>> {
+  return requestJson(`/api/research/jobs/${encodeURIComponent(jobId)}/local-raw-md-files`)
+}
+
+export async function getLocalRawMdContent(
+  jobId: string,
+  fileId: string,
+): Promise<ApiResp<LocalRawMdContentPayload>> {
+  return requestJson(
+    `/api/research/jobs/${encodeURIComponent(jobId)}/local-raw-md-files/${encodeURIComponent(fileId)}/content`,
+  )
+}
+
 /** POST /api/research/jobs/:jobId/smelt-drafts — 组装远端正文熔矿输入包（Phase 5） */
 export type SmeltResolvedFile = {
   fileId: string

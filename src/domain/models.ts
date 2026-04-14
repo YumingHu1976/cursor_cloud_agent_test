@@ -281,6 +281,10 @@ export type RawMineArchive = {
   runId: string
   sessionKey?: string
   sourceSummary?: string
+  /** 原矿来源标识（如 openclaw_push / manual_archive 等） */
+  source?: string
+  /** 原矿 md 真身在本机落盘的相对路径（相对 server/data） */
+  rawFilePath?: string
   rawMarkdown: string
   derivedJson: RawMineArchiveDerivedJson
   status: RawMineArchiveStatus
@@ -291,7 +295,7 @@ export type RawMineArchive = {
 /** 列表接口轻量项（无 rawMarkdown / derivedJson） */
 export type RawMineArchiveListItem = Pick<
   RawMineArchive,
-  'id' | 'title' | 'presetKey' | 'jobId' | 'runId' | 'status' | 'createdAt' | 'updatedAt'
+  'id' | 'title' | 'presetKey' | 'jobId' | 'runId' | 'status' | 'createdAt' | 'updatedAt' | 'source' | 'rawFilePath'
 >
 
 export type DecompositionResult = {

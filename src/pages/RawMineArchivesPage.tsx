@@ -183,6 +183,20 @@ export function RawMineArchivesPage(props: {
                     <div className="mt-1 font-mono text-[10px] text-white/50">
                       job {it.jobId.slice(0, 10)}… / run {it.runId.slice(0, 12)}…
                     </div>
+                    {it.source || it.rawFilePath ? (
+                      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-white/45">
+                        {it.source ? (
+                          <span className="rounded border border-white/10 bg-black/20 px-1.5 py-0.5">
+                            <span className="text-white/35">source</span> {it.source}
+                          </span>
+                        ) : null}
+                        {it.rawFilePath ? (
+                          <span className="truncate font-mono text-white/40" title={it.rawFilePath}>
+                            file: {String(it.rawFilePath).split('/').slice(-3).join('/')}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
                     <div className="mt-1 text-[10px] text-white/40">
                       {it.createdAt} → {it.updatedAt}
                     </div>
@@ -285,6 +299,16 @@ export function RawMineArchivesPage(props: {
                 <div className="mt-1 font-mono break-all">
                   <span className="text-white/40">runId</span> {detail.runId}
                 </div>
+                {detail.source ? (
+                  <div className="mt-1 font-mono break-all">
+                    <span className="text-white/40">source</span> {detail.source}
+                  </div>
+                ) : null}
+                {detail.rawFilePath ? (
+                  <div className="mt-1 font-mono break-all">
+                    <span className="text-white/40">rawFilePath</span> {detail.rawFilePath}
+                  </div>
+                ) : null}
                 {detail.sessionKey ? (
                   <div className="mt-1 font-mono break-all">
                     <span className="text-white/40">sessionKey</span> {detail.sessionKey}

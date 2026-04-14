@@ -155,6 +155,16 @@ export function RawMineArchiveDetailPage(props: {
               <div className="mt-1 font-mono break-all">
                 <span className="text-white/40">runId</span> {archive.runId}
               </div>
+              {archive.source ? (
+                <div className="mt-1 font-mono break-all">
+                  <span className="text-white/40">source</span> {archive.source}
+                </div>
+              ) : null}
+              {archive.rawFilePath ? (
+                <div className="mt-1 font-mono break-all">
+                  <span className="text-white/40">rawFilePath</span> {archive.rawFilePath}
+                </div>
+              ) : null}
               {archive.sessionKey ? (
                 <div className="mt-1 font-mono break-all">
                   <span className="text-white/40">sessionKey</span> {archive.sessionKey}

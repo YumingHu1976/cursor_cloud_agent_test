@@ -67,6 +67,10 @@ function normalizeArchiveRow(raw, t) {
     runId: String(raw?.runId || '').trim(),
     sessionKey: raw?.sessionKey !== undefined ? String(raw.sessionKey).trim() : undefined,
     sourceSummary: raw?.sourceSummary !== undefined ? String(raw.sourceSummary) : undefined,
+    /** 原矿来源（如 openclaw_push / manual_archive 等）；可选，不参与现有列表筛选 */
+    source: raw?.source !== undefined ? String(raw.source).trim() : undefined,
+    /** 原矿 md 真身在本机落盘的相对路径（相对 server/data）；可选 */
+    rawFilePath: raw?.rawFilePath !== undefined ? String(raw.rawFilePath).trim() : undefined,
     rawMarkdown: String(raw?.rawMarkdown || ''),
     derivedJson: raw?.derivedJson && typeof raw.derivedJson === 'object' ? raw.derivedJson : {},
     status: STATUSES.has(String(raw?.status)) ? String(raw.status) : 'raw',
@@ -202,4 +206,81 @@ export async function updateRawMineArchive(id, patch) {
   doc.items[idx] = next
   await writeDoc(doc)
   return { ok: true, archive: next }
+}
+
+/**
+ * 允许重复 run 的“补写/覆盖”入口：按 jobId+runId upsert 原矿档案（用于 OpenClaw push 场景）。
+ * - 若已存在：更新 title/rawMarkdown/derivedJson/rawFilePath/source/updatedAt
+ * - 若不存在：创建一条新档案
+ * @param {{
+ *   title?: string
+ *   presetKey: string
+ *   jobId: string
+ *   runId: string
+ *   rawMarkdown: string
+ *   source?: string
+ *   rawFilePath?: string
+ * }} body
+ */
+export async function upsertRawMineArchive(body) {
+  const presetKey = String(body?.presetKey || '').trim()
+  const jobId = String(body?.jobId || '').trim()
+  const runId = String(body?.runId || '').trim()
+  const rawMarkdown = String(body?.rawMarkdown || '')
+  if (!presetKey) return { ok: false, code: 'invalid_body', message: 'presetKey 不能为空。' }
+  if (!jobId) return { ok: false, code: 'invalid_body', message: 'jobId 不能为空。' }
+  if (!runId) return { ok: false, code: 'invalid_body', message: 'runId 不能为空。' }
+  if (!rawMarkdown.trim()) return { ok: false, code: 'invalid_body', message: 'rawMarkdown 不能为空。' }
+
+  const t = nowIso()
+  const derivedJson = deriveRawMineArchiveJsonFromMarkdown(rawMarkdown, { presetKey, jobId, runId })
+  const titleInput = String(body?.title || '').trim()
+  const title = titleInput || String(derivedJson.title || '').trim() || `${presetKey} · ${runId.slice(0, 12)}`
+  const source = body?.source !== undefined ? String(body.source).trim() : undefined
+  const rawFilePath = body?.rawFilePath !== undefined ? String(body.rawFilePath).trim() : undefined
+
+  const doc = await readDoc()
+  const idx = doc.items.findIndex(
+    (x) => String(x?.jobId || '').trim() === jobId && String(x?.runId || '').trim() === runId,
+  )
+  if (idx >= 0) {
+    const cur = normalizeArchiveRow(doc.items[idx], t)
+    const next = normalizeArchiveRow(
+      {
+        ...cur,
+        title,
+        presetKey,
+        rawMarkdown,
+        derivedJson,
+        ...(source !== undefined ? { source } : {}),
+        ...(rawFilePath !== undefined ? { rawFilePath } : {}),
+        updatedAt: t,
+      },
+      t,
+    )
+    doc.items[idx] = next
+    await writeDoc(doc)
+    return { ok: true, mode: 'updated', archive: next }
+  }
+
+  const row = normalizeArchiveRow(
+    {
+      id: newId(),
+      title,
+      presetKey,
+      jobId,
+      runId,
+      rawMarkdown,
+      derivedJson,
+      ...(source !== undefined ? { source } : {}),
+      ...(rawFilePath !== undefined ? { rawFilePath } : {}),
+      status: 'raw',
+      createdAt: t,
+      updatedAt: t,
+    },
+    t,
+  )
+  doc.items.push(row)
+  await writeDoc(doc)
+  return { ok: true, mode: 'created', archive: row }
 }
