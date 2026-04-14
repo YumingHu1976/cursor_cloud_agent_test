@@ -906,6 +906,7 @@ export function ResearchJobsPage(props: {
   const [scheduleType, setScheduleType] = useState<'cron' | 'every' | 'at'>('cron')
   const [scheduleValue, setScheduleValue] = useState('')
   const [timezone, setTimezone] = useState('Asia/Shanghai')
+  const [createBusy, setCreateBusy] = useState(false)
   /** 「复制为新任务」后展示在新建表单顶部的轻提示（非编辑老任务） */
   const [newJobCopyBanner, setNewJobCopyBanner] = useState<null | {
     sourceId: string
@@ -1259,20 +1260,36 @@ export function ResearchJobsPage(props: {
     setNote('')
     setFollowUp(null)
     if (!selectedPresetKey.trim()) return setErr('请先选择研究模板（presetKey）。')
-    const r = await createJob({
-      presetKey: selectedPresetKey,
-      name,
-      ...(saveDir.trim() ? { saveDir: saveDir.trim() } : {}),
-      scheduleType,
-      scheduleValue,
-      timezone,
-    })
-    if (!r.ok) return setErr(`创建任务失败：${r.error.code}: ${r.error.message}`)
-    setNewJobCopyBanner(null)
-    setNote(r.data.note || '已创建。')
-    const newId = r.data.job?.id?.trim() || ''
-    await refresh()
-    if (newId) setSelectedId(newId)
+    const nm = name.trim()
+    if (!nm) return setErr('name 不能为空。')
+    const sv = scheduleValue.trim()
+    if (!sv) return setErr('scheduleValue 不能为空。')
+    const tz = timezone.trim() || 'Asia/Shanghai'
+
+    setCreateBusy(true)
+    setNote('正在创建任务…')
+    try {
+      const r = await createJob({
+        presetKey: selectedPresetKey,
+        name: nm,
+        ...(saveDir.trim() ? { saveDir: saveDir.trim() } : {}),
+        scheduleType,
+        scheduleValue: sv,
+        timezone: tz,
+      })
+      if (!r.ok) {
+        setNote('')
+        return setErr(`创建任务失败：${r.error.code}: ${r.error.message}`)
+      }
+      setNewJobCopyBanner(null)
+      setErr('')
+      setNote(r.data.note || '已创建。')
+      const newId = r.data.job?.id?.trim() || ''
+      await refresh()
+      if (newId) setSelectedId(newId)
+    } finally {
+      setCreateBusy(false)
+    }
   }
 
   async function onToggleEnabled(job: ResearchJob) {
@@ -1873,9 +1890,9 @@ export function ResearchJobsPage(props: {
                 type="button"
                 className="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
                 onClick={() => onCreate()}
-                disabled={presetsBusy || Boolean(presetsErr) || !selectedPresetKey.trim()}
+                disabled={createBusy || presetsBusy || Boolean(presetsErr) || !selectedPresetKey.trim()}
               >
-                创建
+                {createBusy ? '创建中…' : '创建'}
               </button>
             </div>
             </div>

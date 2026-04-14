@@ -996,8 +996,16 @@ export function registerResearchRoutes(app) {
     try {
       const r = await listJobs(adminCfg)
       if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
-      const items = Array.isArray(r.data?.items) ? r.data.items : []
-      const mapped = items.map((j) => ({
+      // 上游 Admin 的列表字段命名不稳定：items / jobs / 直接数组等都兼容
+      const rawItems = Array.isArray(r.data?.items)
+        ? r.data.items
+        : Array.isArray(r.data?.jobs)
+          ? r.data.jobs
+          : Array.isArray(r.data)
+            ? r.data
+            : []
+
+      const mapped = rawItems.map((j) => ({
         id: String(j.id || j.jobId || '').trim(),
         name: String(j.name || '').trim(),
         enabled: Boolean(j.enabled ?? true),
@@ -1020,6 +1028,10 @@ export function registerResearchRoutes(app) {
         offset: Number(r.data?.offset ?? 0),
         limit: Number(r.data?.limit ?? mapped.length),
         hasMore: Boolean(r.data?.hasMore ?? false),
+        diagnostics:
+          mapped.length === 0 && r.data && typeof r.data === 'object'
+            ? { upstreamKeys: Object.keys(r.data).slice(0, 30) }
+            : undefined,
       })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
