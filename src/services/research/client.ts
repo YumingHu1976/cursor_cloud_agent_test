@@ -376,6 +376,69 @@ export async function getLocalRawMdContent(
   )
 }
 
+export type IngestAuditPayload = {
+  found: boolean
+  audit?: {
+    traceId?: string
+    triggerSource?: string
+    jobId: string
+    saveDir?: string
+    openclawJobId?: string
+    presetKey?: string
+    runId?: string
+    filename?: string
+    relativeFilePath?: string
+    absoluteFilePath?: string
+    serverDataDir?: string
+    cwd?: string
+    dirname?: string
+    writeSucceededAt?: string
+    archiveUpdated?: boolean
+    archiveId?: string
+    archiveMode?: string
+    archiveRawFilePath?: string
+    contentLength?: number
+  }
+  fileExists?: boolean
+  archiveRawFileExists?: boolean
+}
+
+export async function getIngestAudit(jobId: string): Promise<ApiResp<IngestAuditPayload>> {
+  return requestJson(`/api/research/jobs/${encodeURIComponent(jobId)}/ingest-audit`)
+}
+
+export type IngestReceiptPayload = {
+  found: boolean
+  receipt?: {
+    jobId: string
+    traceId?: string
+    receivedAt?: string
+    updatedAt?: string
+    source?: string
+    runId?: string
+    presetKey?: string
+    contentLength?: number
+    status?: 'received' | 'processing' | 'failed' | 'succeeded'
+    phase?: string
+    errorCode?: string
+    errorMessage?: string
+    saveDirAtProcess?: string
+    openclawJobId?: string
+    relativeFilePath?: string
+    absoluteFilePath?: string
+    writeSucceededAt?: string
+    archiveId?: string
+    archiveMode?: string
+    archiveRawFilePath?: string
+  }
+  fileExists?: boolean
+  archiveRawFileExists?: boolean
+}
+
+export async function getIngestReceipt(jobId: string): Promise<ApiResp<IngestReceiptPayload>> {
+  return requestJson(`/api/research/jobs/${encodeURIComponent(jobId)}/ingest-receipt`)
+}
+
 /** POST /api/research/jobs/:jobId/smelt-drafts — 组装远端正文熔矿输入包（Phase 5） */
 export type SmeltResolvedFile = {
   fileId: string

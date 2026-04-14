@@ -51,6 +51,8 @@ import {
   deleteJob,
   getMiningPromptBenchmarkRun,
   getMiningPromptCandidate,
+  getIngestAudit,
+  getIngestReceipt,
   getRemoteRawMdContent,
   getResearchRunContent,
   getLocalRawMdContent,
@@ -88,6 +90,8 @@ import {
   type LocalRawMdListPayload,
   type ResearchJob,
   type ResearchPresetMeta,
+  type IngestAuditPayload,
+  type IngestReceiptPayload,
   type ResearchRunContentPayload,
   type ResearchRunItem,
 } from '../services/research/client'
@@ -263,6 +267,12 @@ export function ResearchJobsPage(props: {
   const [remoteRawLoading, setRemoteRawLoading] = useState(false)
   const [remoteRawErr, setRemoteRawErr] = useState('')
   const [remoteRawList, setRemoteRawList] = useState<RemoteRawMdListPayload | null>(null)
+  const [localIngestAudit, setLocalIngestAudit] = useState<IngestAuditPayload | null>(null)
+  const [localIngestAuditLoading, setLocalIngestAuditLoading] = useState(false)
+  const [localIngestAuditErr, setLocalIngestAuditErr] = useState('')
+  const [localIngestReceipt, setLocalIngestReceipt] = useState<IngestReceiptPayload | null>(null)
+  const [localIngestReceiptLoading, setLocalIngestReceiptLoading] = useState(false)
+  const [localIngestReceiptErr, setLocalIngestReceiptErr] = useState('')
   const [remoteCheckedIds, setRemoteCheckedIds] = useState<Set<string>>(() => new Set())
   const [smeltDraftBusy, setSmeltDraftBusy] = useState(false)
   const [smeltDraftPanel, setSmeltDraftPanel] = useState<
@@ -751,6 +761,12 @@ export function ResearchJobsPage(props: {
     setRemoteRawLoading(false)
     setRemoteRawErr('')
     setRemoteRawList(null)
+    setLocalIngestAudit(null)
+    setLocalIngestAuditLoading(false)
+    setLocalIngestAuditErr('')
+    setLocalIngestReceipt(null)
+    setLocalIngestReceiptLoading(false)
+    setLocalIngestReceiptErr('')
     setRemoteCheckedIds(new Set())
     setSmeltDraftBusy(false)
     setSmeltDraftPanel(null)
@@ -769,6 +785,53 @@ export function ResearchJobsPage(props: {
     setSmeltDraftCorpusAttach(null)
     setFilePickLimitErr('')
   }, [selectedId])
+
+  const lastIngestAuditFetchedJobIdRef = useRef<string>('')
+  const lastIngestReceiptFetchedJobIdRef = useRef<string>('')
+  useEffect(() => {
+    // 条件：本地真源列表为空时，自动拉一次 ingest 审计，辅助判断“写到哪了 vs 扫到哪了”
+    if (!remoteRawOpen) return
+    if (rawMineSource !== 'local') return
+    if (!selected) return
+    if (!remoteRawList) return
+    if (!remoteRawListMatchesJob) return
+    const fileCount = remoteFilesFromPayload(remoteRawList).length
+    if (fileCount > 0) return
+
+    const jobId = selected.id
+    if (lastIngestAuditFetchedJobIdRef.current !== jobId) {
+      lastIngestAuditFetchedJobIdRef.current = jobId
+      setLocalIngestAuditLoading(true)
+      setLocalIngestAuditErr('')
+      setLocalIngestAudit(null)
+      void (async () => {
+        const r = await getIngestAudit(jobId)
+        if (selectedIdRef.current !== jobId) return
+        setLocalIngestAuditLoading(false)
+        if (!r.ok) {
+          setLocalIngestAuditErr(`${r.error.code}: ${r.error.message}`)
+          return
+        }
+        setLocalIngestAudit(r.data as IngestAuditPayload)
+      })()
+    }
+
+    if (lastIngestReceiptFetchedJobIdRef.current === jobId) return
+    lastIngestReceiptFetchedJobIdRef.current = jobId
+    setLocalIngestReceiptLoading(true)
+    setLocalIngestReceiptErr('')
+    setLocalIngestReceipt(null)
+    void (async () => {
+      const r = await getIngestReceipt(jobId)
+      if (selectedIdRef.current !== jobId) return
+      setLocalIngestReceiptLoading(false)
+      if (!r.ok) {
+        setLocalIngestReceiptErr(`${r.error.code}: ${r.error.message}`)
+        return
+      }
+      setLocalIngestReceipt(r.data as IngestReceiptPayload)
+    })()
+  }, [remoteRawOpen, rawMineSource, selected?.id, remoteRawList, remoteRawListMatchesJob])
 
   async function refreshRawMineList(jobId: string) {
     setRemoteRawLoading(true)
@@ -2431,6 +2494,93 @@ export function ResearchJobsPage(props: {
                                       </div>
                                     </details>
                                   ) : null}
+                                  <div className="mt-3 border-t border-white/10 pt-2">
+                                    <div className="font-semibold text-white/70">最近一次 ingest 请求接收 / 处理状态</div>
+                                    {localIngestReceiptLoading ? (
+                                      <div className="mt-1 text-[11px] text-white/45">加载中…</div>
+                                    ) : localIngestReceiptErr ? (
+                                      <div className="mt-1 text-[11px] text-red-300">{localIngestReceiptErr}</div>
+                                    ) : localIngestReceipt && localIngestReceipt.found === false ? (
+                                      <div className="mt-1 text-[11px] text-white/45">
+                                        该 job 尚未收到任何 ingest 请求（或本实例尚无记录）。
+                                      </div>
+                                    ) : localIngestReceipt && localIngestReceipt.receipt ? (
+                                      <div className="mt-1 space-y-1 font-mono text-[10px] text-white/40">
+                                        <div>status: {String(localIngestReceipt.receipt.status || '—')}</div>
+                                        <div>phase: {String(localIngestReceipt.receipt.phase || '—')}</div>
+                                        <div>receivedAt: {String(localIngestReceipt.receipt.receivedAt || '—')}</div>
+                                        <div>traceId: {String(localIngestReceipt.receipt.traceId || '—')}</div>
+                                        <div>source: {String(localIngestReceipt.receipt.source || '—')}</div>
+                                        <div>runId: {String(localIngestReceipt.receipt.runId || '—')}</div>
+                                        <div>presetKey: {String(localIngestReceipt.receipt.presetKey || '—')}</div>
+                                        <div>contentLength: {String(localIngestReceipt.receipt.contentLength ?? '—')}</div>
+                                        <div>saveDirAtProcess: {String(localIngestReceipt.receipt.saveDirAtProcess || '—')}</div>
+                                        {localIngestReceipt.receipt.relativeFilePath ? (
+                                          <div>
+                                            relativeFilePath: {String(localIngestReceipt.receipt.relativeFilePath)}
+                                          </div>
+                                        ) : null}
+                                        {localIngestReceipt.receipt.absoluteFilePath ? (
+                                          <div>
+                                            absoluteFilePath: {String(localIngestReceipt.receipt.absoluteFilePath)}
+                                            <span className="ml-2 text-white/35">
+                                              exists={String(Boolean(localIngestReceipt.fileExists))}
+                                            </span>
+                                          </div>
+                                        ) : null}
+                                        {localIngestReceipt.receipt.archiveRawFilePath ? (
+                                          <div>
+                                            archiveRawFilePath: {String(localIngestReceipt.receipt.archiveRawFilePath)}
+                                            <span className="ml-2 text-white/35">
+                                              exists={String(Boolean(localIngestReceipt.archiveRawFileExists))}
+                                            </span>
+                                          </div>
+                                        ) : null}
+                                        {localIngestReceipt.receipt.status === 'failed' ? (
+                                          <div className="mt-1 rounded border border-red-400/20 bg-red-500/10 px-2 py-1 text-red-200/90">
+                                            failed@{String(localIngestReceipt.receipt.phase || '—')}:&nbsp;
+                                            {String(localIngestReceipt.receipt.errorCode || 'error')} ·{' '}
+                                            {String(localIngestReceipt.receipt.errorMessage || '—')}
+                                          </div>
+                                        ) : null}
+                                      </div>
+                                    ) : (
+                                      <div className="mt-1 text-[11px] text-white/45">—</div>
+                                    )}
+
+                                    <div className="font-semibold text-white/70">最近一次 ingest 写入审计</div>
+                                    {localIngestAuditLoading ? (
+                                      <div className="mt-1 text-[11px] text-white/45">加载中…</div>
+                                    ) : localIngestAuditErr ? (
+                                      <div className="mt-1 text-[11px] text-red-300">{localIngestAuditErr}</div>
+                                    ) : localIngestAudit && localIngestAudit.found === false ? (
+                                      <div className="mt-1 text-[11px] text-white/45">暂无记录（该 job 可能从未 ingest 成功）。</div>
+                                    ) : localIngestAudit && localIngestAudit.audit ? (
+                                      <div className="mt-1 space-y-1 font-mono text-[10px] text-white/40">
+                                        <div>writeSucceededAt: {String(localIngestAudit.audit.writeSucceededAt || '—')}</div>
+                                        <div>
+                                          relativeFilePath: {String(localIngestAudit.audit.relativeFilePath || '—')}
+                                        </div>
+                                        <div>
+                                          absoluteFilePath: {String(localIngestAudit.audit.absoluteFilePath || '—')}
+                                          <span className="ml-2 text-white/35">
+                                            exists={String(Boolean(localIngestAudit.fileExists))}
+                                          </span>
+                                        </div>
+                                        <div>serverDataDir(at write): {String(localIngestAudit.audit.serverDataDir || '—')}</div>
+                                        <div>cwd(at write): {String(localIngestAudit.audit.cwd || '—')}</div>
+                                        <div>dirname(at write): {String(localIngestAudit.audit.dirname || '—')}</div>
+                                        <div>
+                                          archiveRawFilePath: {String(localIngestAudit.audit.archiveRawFilePath || '—')}
+                                          <span className="ml-2 text-white/35">
+                                            exists={String(Boolean(localIngestAudit.archiveRawFileExists))}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <div className="mt-1 text-[11px] text-white/45">—</div>
+                                    )}
+                                  </div>
                                 </div>
                               ) : null}
                               {rawMineSource === 'admin' ? (

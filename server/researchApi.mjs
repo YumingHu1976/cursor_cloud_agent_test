@@ -70,6 +70,8 @@ import { constants as FS_CONSTANTS } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { getLatestIngestAudit, setLatestIngestAudit } from './ingestAuditStore.mjs'
+import { getLatestIngestReceipt, upsertLatestIngestReceipt } from './ingestReceiptStore.mjs'
 import {
   createUserEvaluationBenchmarkSet,
   deleteEvaluationBenchmarkSet,
@@ -1033,35 +1035,116 @@ export function registerResearchRoutes(app) {
       const jobId = String(req.params.jobId || '').trim()
       if (!jobId) return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
 
+      const b0 = req.body && typeof req.body === 'object' ? req.body : {}
+      const headerTraceId0 = String(req.headers['x-trace-id'] || '').trim()
+      const bodyTraceId0 = String(b0.traceId || b0.execTraceId || '').trim()
+      const traceId0 = bodyTraceId0 || headerTraceId0 || newExecTraceId('ingest')
+      const source0 = String(b0.source || 'openclaw_push').trim() || 'openclaw_push'
+      const runId0 = String(b0.runId || '').trim()
+      const presetKey0 = String(b0.presetKey || '').trim()
+      const content0 = String(b0.content ?? '')
+
+      // receipt：只要请求到达就记录（即使后续失败也要留下痕迹）
+      await upsertLatestIngestReceipt(jobId, {
+        traceId: traceId0,
+        receivedAt: new Date().toISOString(),
+        source: source0,
+        runId: runId0,
+        presetKey: presetKey0,
+        contentLength: content0.length,
+        status: 'received',
+        phase: 'request_received',
+        errorCode: '',
+        errorMessage: '',
+      })
+
       const ingestToken = String(process.env.STORYFORGE_INGEST_TOKEN || '').trim()
       if (ingestToken) {
         const tok = readBearerToken(req)
-        if (!tok) return bad(res, 401, 'missing_token', '缺少 Bearer token。')
-        if (tok !== ingestToken) return bad(res, 403, 'invalid_token', 'token 无效。')
+        if (!tok) {
+          await upsertLatestIngestReceipt(jobId, {
+            status: 'failed',
+            phase: 'request_received',
+            errorCode: 'missing_token',
+            errorMessage: '缺少 Bearer token。',
+          })
+          return bad(res, 401, 'missing_token', '缺少 Bearer token。')
+        }
+        if (tok !== ingestToken) {
+          await upsertLatestIngestReceipt(jobId, {
+            status: 'failed',
+            phase: 'request_received',
+            errorCode: 'invalid_token',
+            errorMessage: 'token 无效。',
+          })
+          return bad(res, 403, 'invalid_token', 'token 无效。')
+        }
       }
 
-      const b = req.body && typeof req.body === 'object' ? req.body : {}
+      const b = b0
       const runId = String(b.runId || '').trim()
       const title = typeof b.title === 'string' ? b.title.trim() : ''
       const presetKey = String(b.presetKey || '').trim()
       const content = String(b.content ?? '')
-      const source = String(b.source || 'openclaw_push').trim() || 'openclaw_push'
+      const source = source0
       const pushedAt = b.pushedAt !== undefined ? Number(b.pushedAt) : undefined
-      const headerTraceId = String(req.headers['x-trace-id'] || '').trim()
-      const bodyTraceId = String(b.traceId || b.execTraceId || '').trim()
-      const traceId = bodyTraceId || headerTraceId || newExecTraceId('ingest')
+      const traceId = traceId0
 
-      if (!runId) return bad(res, 400, 'invalid_body', 'runId 不能为空。')
-      if (!presetKey) return bad(res, 400, 'invalid_body', 'presetKey 不能为空。')
-      if (!content.trim()) return bad(res, 400, 'invalid_body', 'content 不能为空。')
+      if (!runId) {
+        await upsertLatestIngestReceipt(jobId, {
+          status: 'failed',
+          phase: 'request_received',
+          errorCode: 'invalid_body',
+          errorMessage: 'runId 不能为空。',
+        })
+        return bad(res, 400, 'invalid_body', 'runId 不能为空。')
+      }
+      if (!presetKey) {
+        await upsertLatestIngestReceipt(jobId, {
+          status: 'failed',
+          phase: 'request_received',
+          errorCode: 'invalid_body',
+          errorMessage: 'presetKey 不能为空。',
+        })
+        return bad(res, 400, 'invalid_body', 'presetKey 不能为空。')
+      }
+      if (!content.trim()) {
+        await upsertLatestIngestReceipt(jobId, {
+          status: 'failed',
+          phase: 'request_received',
+          errorCode: 'invalid_body',
+          errorMessage: 'content 不能为空。',
+        })
+        return bad(res, 400, 'invalid_body', 'content 不能为空。')
+      }
 
+      await upsertLatestIngestReceipt(jobId, { status: 'processing', phase: 'local_job_lookup' })
       // 根据 jobId 回查 saveDir（不信任外部传入目录）
       const localJob = await getLocalResearchJob(jobId)
-      if (!localJob) return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
+      if (!localJob) {
+        await upsertLatestIngestReceipt(jobId, {
+          status: 'failed',
+          phase: 'local_job_lookup',
+          errorCode: 'local_job_not_found',
+          errorMessage: '未找到该 jobId 对应的任务。',
+        })
+        return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
+      }
       const saveDir = String(localJob.saveDir || '').trim()
       if (!saveDir) {
+        await upsertLatestIngestReceipt(jobId, {
+          status: 'failed',
+          phase: 'local_job_lookup',
+          errorCode: 'save_dir_missing',
+          errorMessage: '该任务未返回 saveDir，无法按项目目录落盘。',
+        })
         return bad(res, 400, 'missing_save_dir', '该任务未返回 saveDir，无法按项目目录落盘。')
       }
+
+      await upsertLatestIngestReceipt(jobId, {
+        saveDirAtProcess: saveDir,
+        openclawJobId: String(localJob.openclawJobId || '').trim() || '',
+      })
 
       logExecEvent('info', 'research.ingest.received', {
         traceId,
@@ -1078,11 +1161,49 @@ export function registerResearchRoutes(app) {
         contentLength: content.length,
       })
 
+      await upsertLatestIngestReceipt(jobId, { status: 'processing', phase: 'build_target_path' })
       const filename = buildIngestRawMineFilename({ title, presetKey, runId, pushedAtMs: pushedAt })
       const relDir = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
       const relFile = path.join(relDir, filename)
       const absFile = path.join(SERVER_DATA_DIR, relFile)
-      await writeUtf8FileEnsureDir(absFile, content)
+      await upsertLatestIngestReceipt(jobId, {
+        relativeFilePath: relFile.replace(/\\/g, '/'),
+        absoluteFilePath: absFile,
+      })
+
+      await upsertLatestIngestReceipt(jobId, { status: 'processing', phase: 'write_file' })
+      try {
+        await writeUtf8FileEnsureDir(absFile, content)
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e)
+        await upsertLatestIngestReceipt(jobId, {
+          status: 'failed',
+          phase: 'write_file',
+          errorCode: 'write_file_failed',
+          errorMessage: msg,
+        })
+        throw e
+      }
+      const writeSucceededAt = new Date().toISOString()
+      await setLatestIngestAudit(jobId, {
+        traceId,
+        triggerSource: source,
+        jobId,
+        saveDir,
+        openclawJobId: String(localJob.openclawJobId || '').trim() || '',
+        presetKey,
+        runId,
+        filename,
+        relativeFilePath: relFile.replace(/\\/g, '/'),
+        absoluteFilePath: absFile,
+        serverDataDir: SERVER_DATA_DIR,
+        cwd: process.cwd(),
+        dirname: __dirname,
+        writeSucceededAt,
+        archiveUpdated: false,
+        archiveRawFilePath: '',
+        contentLength: content.length,
+      })
 
       logExecEvent('info', 'research.ingest.file_written', {
         traceId,
@@ -1097,6 +1218,7 @@ export function registerResearchRoutes(app) {
         contentLength: content.length,
       })
 
+      await upsertLatestIngestReceipt(jobId, { status: 'processing', phase: 'archive_upsert' })
       const up = await upsertRawMineArchive({
         title: title || undefined,
         presetKey,
@@ -1106,7 +1228,50 @@ export function registerResearchRoutes(app) {
         source,
         rawFilePath: relFile.replace(/\\/g, '/'),
       })
-      if (!up.ok) return bad(res, 400, up.code, up.message, up.details)
+      if (!up.ok) {
+        await upsertLatestIngestReceipt(jobId, {
+          status: 'failed',
+          phase: 'archive_upsert',
+          errorCode: 'archive_upsert_failed',
+          errorMessage: up.message || up.code || 'archive upsert failed',
+          archiveRawFilePath: String(up?.archive?.rawFilePath || ''),
+        })
+        return bad(res, 400, up.code, up.message, up.details)
+      }
+
+      // 写入审计：记录“本次真实写到哪里”（含绝对路径与当时环境），用于排障“写到哪了/扫到哪了”
+      await setLatestIngestAudit(jobId, {
+        traceId,
+        triggerSource: source,
+        jobId,
+        saveDir,
+        openclawJobId: String(localJob.openclawJobId || '').trim() || '',
+        presetKey,
+        runId,
+        filename,
+        relativeFilePath: relFile.replace(/\\/g, '/'),
+        absoluteFilePath: absFile,
+        serverDataDir: SERVER_DATA_DIR,
+        cwd: process.cwd(),
+        dirname: __dirname,
+        writeSucceededAt,
+        archiveUpdated: true,
+        archiveId: up.archive.id,
+        archiveMode: up.mode,
+        archiveRawFilePath: up.archive.rawFilePath || relFile.replace(/\\/g, '/'),
+        contentLength: content.length,
+      })
+
+      await upsertLatestIngestReceipt(jobId, {
+        status: 'succeeded',
+        phase: 'done',
+        errorCode: '',
+        errorMessage: '',
+        writeSucceededAt,
+        archiveRawFilePath: up.archive.rawFilePath || relFile.replace(/\\/g, '/'),
+        archiveId: up.archive.id,
+        archiveMode: up.mode,
+      })
 
       logExecEvent('info', 'research.ingest.archive_upsert', {
         traceId,
@@ -1134,6 +1299,15 @@ export function registerResearchRoutes(app) {
         archiveId: up.archive.id,
         archiveMode: up.mode,
         traceId,
+        ingestAudit: {
+          relativeFilePath: relFile.replace(/\\/g, '/'),
+          absoluteFilePath: absFile,
+          serverDataDir: SERVER_DATA_DIR,
+          cwd: process.cwd(),
+          dirname: __dirname,
+          writeSucceededAt,
+          archiveRawFilePath: up.archive.rawFilePath || relFile.replace(/\\/g, '/'),
+        },
       })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -1142,7 +1316,106 @@ export function registerResearchRoutes(app) {
         errorCode: 'research_ingest_raw_mine_error',
         errorMessage: msg,
       })
+      try {
+        const jobId = String(req.params.jobId || '').trim()
+        if (jobId) {
+          await upsertLatestIngestReceipt(jobId, {
+            status: 'failed',
+            phase: 'unexpected_error',
+            errorCode: 'unexpected_error',
+            errorMessage: msg,
+          })
+        }
+      } catch {
+        /* ignore */
+      }
       return bad(res, 500, 'research_ingest_raw_mine_error', msg)
+    }
+  })
+
+  /** 查询某 job 最近一次 ingest 请求接收/处理状态（phase/status/失败原因）。 */
+  app.get('/api/research/jobs/:jobId/ingest-receipt', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '').trim()
+      if (!jobId) return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
+      const row = await getLatestIngestReceipt(jobId)
+      if (!row) return ok(res, { jobId, found: false })
+
+      const abs = row.absoluteFilePath ? String(row.absoluteFilePath) : ''
+      let fileExists = false
+      if (abs) {
+        try {
+          await fs.stat(abs)
+          fileExists = true
+        } catch {
+          fileExists = false
+        }
+      }
+
+      const archiveRel = row.archiveRawFilePath ? String(row.archiveRawFilePath).replace(/\\/g, '/') : ''
+      const archiveAbs = archiveRel ? path.join(SERVER_DATA_DIR, archiveRel.split('/').join(path.sep)) : ''
+      let archiveRawFileExists = false
+      if (archiveAbs) {
+        try {
+          await fs.stat(archiveAbs)
+          archiveRawFileExists = true
+        } catch {
+          archiveRawFileExists = false
+        }
+      }
+
+      return ok(res, {
+        found: true,
+        receipt: row,
+        fileExists,
+        archiveRawFileExists,
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'ingest_receipt_error', msg)
+    }
+  })
+
+  /** 查询某 job 最近一次 ingest 的真实写入审计（绝对路径/根目录对账）。 */
+  app.get('/api/research/jobs/:jobId/ingest-audit', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '').trim()
+      if (!jobId) return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
+      const row = await getLatestIngestAudit(jobId)
+      if (!row) return ok(res, { jobId, found: false })
+
+      const abs = row.absoluteFilePath ? String(row.absoluteFilePath) : ''
+      let fileExists = false
+      if (abs) {
+        try {
+          await fs.stat(abs)
+          fileExists = true
+        } catch {
+          fileExists = false
+        }
+      }
+
+      const archiveRel = row.archiveRawFilePath ? String(row.archiveRawFilePath).replace(/\\/g, '/') : ''
+      const archiveAbs = archiveRel ? path.join(SERVER_DATA_DIR, archiveRel.split('/').join(path.sep)) : ''
+      let archiveRawFileExists = false
+      if (archiveAbs) {
+        try {
+          await fs.stat(archiveAbs)
+          archiveRawFileExists = true
+        } catch {
+          archiveRawFileExists = false
+        }
+      }
+
+      return ok(res, {
+        found: true,
+        audit: row,
+        fileExists,
+        archiveRawFileExists,
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'ingest_audit_error', msg)
     }
   })
 
