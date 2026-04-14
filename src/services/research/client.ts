@@ -383,6 +383,12 @@ export async function getLocalRawMdContent(
   )
 }
 
+export async function deleteLocalRawMdFile(jobId: string, fileId: string): Promise<ApiResp<{ ok: true; jobId: string; fileId: string }>> {
+  return requestJson(`/api/research/jobs/${encodeURIComponent(jobId)}/local-raw-md-files/${encodeURIComponent(fileId)}`, {
+    method: 'DELETE',
+  })
+}
+
 export type IngestAuditPayload = {
   found: boolean
   audit?: {

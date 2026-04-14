@@ -72,6 +72,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getLatestIngestAudit, setLatestIngestAudit } from './ingestAuditStore.mjs'
 import { getLatestIngestReceipt, upsertLatestIngestReceipt } from './ingestReceiptStore.mjs'
+import { writeRawMineToProjectFolder } from './rawMineWriter.mjs'
 import {
   createUserEvaluationBenchmarkSet,
   deleteEvaluationBenchmarkSet,
@@ -169,34 +170,7 @@ function readBearerToken(req) {
   return m ? String(m[1] || '').trim() : ''
 }
 
-function sanitizeFilenameBase(s) {
-  return String(s || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 80)
-}
-
-function buildIngestRawMineFilename({ title, presetKey, runId, pushedAtMs }) {
-  const d = pushedAtMs ? new Date(Number(pushedAtMs)) : new Date()
-  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`
-  const base = sanitizeFilenameBase(title) || sanitizeFilenameBase(presetKey) || 'raw-mine'
-  const runShort =
-    String(runId || '')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, '')
-      .slice(0, 14) || 'run'
-  const rand = Math.random().toString(36).slice(2, 6)
-  return `ingest-${stamp}-${base}-${runShort}-${rand}.md`
-}
-
-async function writeUtf8FileEnsureDir(filePathAbs, content) {
-  await fs.mkdir(path.dirname(filePathAbs), { recursive: true })
-  await fs.writeFile(filePathAbs, String(content ?? ''), 'utf8')
-}
+// NOTE: 原矿唯一落点已收口到 rawMineWriter.mjs（writeRawMineToProjectFolder）
 
 const SMELT_DRAFT_MAX_FILES = 20
 
@@ -1162,28 +1136,31 @@ export function registerResearchRoutes(app) {
       })
 
       await upsertLatestIngestReceipt(jobId, { status: 'processing', phase: 'build_target_path' })
-      const filename = buildIngestRawMineFilename({ title, presetKey, runId, pushedAtMs: pushedAt })
-      const relDir = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
-      const relFile = path.join(relDir, filename)
-      const absFile = path.join(SERVER_DATA_DIR, relFile)
-      await upsertLatestIngestReceipt(jobId, {
-        relativeFilePath: relFile.replace(/\\/g, '/'),
-        absoluteFilePath: absFile,
-      })
-
       await upsertLatestIngestReceipt(jobId, { status: 'processing', phase: 'write_file' })
-      try {
-        await writeUtf8FileEnsureDir(absFile, content)
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e)
+      const wr = await writeRawMineToProjectFolder({
+        serverDataDir: SERVER_DATA_DIR,
+        jobId,
+        saveDir,
+        runId,
+        presetKey,
+        title,
+        rawMarkdown: content,
+        source,
+        pushedAtMs: pushedAt,
+      })
+      if (!wr.ok) {
         await upsertLatestIngestReceipt(jobId, {
           status: 'failed',
           phase: 'write_file',
-          errorCode: 'write_file_failed',
-          errorMessage: msg,
+          errorCode: wr.code,
+          errorMessage: wr.message,
         })
-        throw e
+        return bad(res, 400, wr.code, wr.message)
       }
+      await upsertLatestIngestReceipt(jobId, {
+        relativeFilePath: wr.relFile,
+        absoluteFilePath: wr.absFile,
+      })
       const writeSucceededAt = new Date().toISOString()
       await setLatestIngestAudit(jobId, {
         traceId,
@@ -1193,9 +1170,9 @@ export function registerResearchRoutes(app) {
         openclawJobId: String(localJob.openclawJobId || '').trim() || '',
         presetKey,
         runId,
-        filename,
-        relativeFilePath: relFile.replace(/\\/g, '/'),
-        absoluteFilePath: absFile,
+        filename: wr.filename,
+        relativeFilePath: wr.relFile,
+        absoluteFilePath: wr.absFile,
         serverDataDir: SERVER_DATA_DIR,
         cwd: process.cwd(),
         dirname: __dirname,
@@ -1213,52 +1190,8 @@ export function registerResearchRoutes(app) {
         runId,
         presetKey,
         saveDir,
-        filename,
-        rawFilePath: relFile.replace(/\\/g, '/'),
-        contentLength: content.length,
-      })
-
-      await upsertLatestIngestReceipt(jobId, { status: 'processing', phase: 'archive_upsert' })
-      const up = await upsertRawMineArchive({
-        title: title || undefined,
-        presetKey,
-        jobId,
-        runId,
-        rawMarkdown: content,
-        source,
-        rawFilePath: relFile.replace(/\\/g, '/'),
-      })
-      if (!up.ok) {
-        await upsertLatestIngestReceipt(jobId, {
-          status: 'failed',
-          phase: 'archive_upsert',
-          errorCode: 'archive_upsert_failed',
-          errorMessage: up.message || up.code || 'archive upsert failed',
-          archiveRawFilePath: String(up?.archive?.rawFilePath || ''),
-        })
-        return bad(res, 400, up.code, up.message, up.details)
-      }
-
-      // 写入审计：记录“本次真实写到哪里”（含绝对路径与当时环境），用于排障“写到哪了/扫到哪了”
-      await setLatestIngestAudit(jobId, {
-        traceId,
-        triggerSource: source,
-        jobId,
-        saveDir,
-        openclawJobId: String(localJob.openclawJobId || '').trim() || '',
-        presetKey,
-        runId,
-        filename,
-        relativeFilePath: relFile.replace(/\\/g, '/'),
-        absoluteFilePath: absFile,
-        serverDataDir: SERVER_DATA_DIR,
-        cwd: process.cwd(),
-        dirname: __dirname,
-        writeSucceededAt,
-        archiveUpdated: true,
-        archiveId: up.archive.id,
-        archiveMode: up.mode,
-        archiveRawFilePath: up.archive.rawFilePath || relFile.replace(/\\/g, '/'),
+        filename: wr.filename,
+        rawFilePath: wr.relFile,
         contentLength: content.length,
       })
 
@@ -1268,9 +1201,9 @@ export function registerResearchRoutes(app) {
         errorCode: '',
         errorMessage: '',
         writeSucceededAt,
-        archiveRawFilePath: up.archive.rawFilePath || relFile.replace(/\\/g, '/'),
-        archiveId: up.archive.id,
-        archiveMode: up.mode,
+        archiveRawFilePath: '',
+        archiveId: '',
+        archiveMode: '',
       })
 
       logExecEvent('info', 'research.ingest.archive_upsert', {
@@ -1292,21 +1225,19 @@ export function registerResearchRoutes(app) {
         jobId,
         runId,
         presetKey,
-        title: title || up.archive.title,
+        title: title || '',
         saveDir,
-        filename,
-        filePath: relFile.replace(/\\/g, '/'),
-        archiveId: up.archive.id,
-        archiveMode: up.mode,
+        filename: wr.filename,
+        filePath: wr.relFile,
         traceId,
         ingestAudit: {
-          relativeFilePath: relFile.replace(/\\/g, '/'),
-          absoluteFilePath: absFile,
+          relativeFilePath: wr.relFile,
+          absoluteFilePath: wr.absFile,
           serverDataDir: SERVER_DATA_DIR,
           cwd: process.cwd(),
           dirname: __dirname,
           writeSucceededAt,
-          archiveRawFilePath: up.archive.rawFilePath || relFile.replace(/\\/g, '/'),
+          archiveRawFilePath: '',
         },
       })
     } catch (e) {
@@ -1679,106 +1610,58 @@ export function registerResearchRoutes(app) {
       const primaryFolderAbs = path.join(SERVER_DATA_DIR, primaryFolderRel)
       const primaryExists = await folderExists(primaryFolderAbs)
 
-      const scannedFolders = []
-      async function tryFolder(relFolderPath, strategy, isFallback) {
-        const rel = relFolderPath.replace(/\\/g, '/')
-        const abs = path.join(SERVER_DATA_DIR, relFolderPath)
-        const exists = await folderExists(abs)
-        const lr = await listMdFilesInAbsDir(abs)
-        if (!lr.ok) throw lr.error
-        scannedFolders.push({ strategy, folderPath: rel, exists, fileCount: lr.files.length })
-        if (lr.files.length > 0) {
-          return {
-            matched: true,
-            matchedStrategy: strategy,
-            folderPath: rel,
-            folderIsFallback: Boolean(isFallback),
-            files: lr.files,
-          }
-        }
-        return { matched: false }
-      }
-
-      // 1) 主路径：research_projects/<saveDir>/jobs/<jobId>/raw
-      let matched = await tryFolder(primaryFolderRel, 'primary_jobId_raw', false)
-
-      // 2) fallback（仅当主路径 files 为空时）
-      if (!matched.matched) {
-        const ocid = String(localJob.openclawJobId || '').trim()
-        if (ocid) {
-          matched = await tryFolder(
-            path.join('research_projects', saveDir, 'jobs', ocid, 'raw'),
-            'fallback_openclawJobId_raw',
-            true,
-          )
-        }
-      }
-      if (!matched.matched) {
-        matched = await tryFolder(path.join('research_projects', saveDir, 'raw'), 'fallback_saveDir_raw', true)
-      }
-      if (!matched.matched) {
-        const rows = await listRawMineArchivesByJobId(jobId)
-        const uniqDirs = new Set()
-        for (const a of rows) {
-          const p = String(a?.rawFilePath || '').trim()
-          if (!p) continue
-          // rawFilePath 约定相对 server/data；仅允许 research_projects 下的路径进入扫描
-          const norm = p.replace(/\\/g, '/')
-          if (!norm.startsWith('research_projects/')) continue
-          const d = path.posix.dirname(norm)
-          if (d && d !== '.' && d !== '/') uniqDirs.add(d)
-        }
-        for (const d of uniqDirs) {
-          matched = await tryFolder(d.split('/').join(path.sep), 'fallback_archive_rawFilePath', true)
-          if (matched.matched) break
-        }
-      }
-      if (!matched.matched) {
-        // 限定扫描：仅在 research_projects/<saveDir>/jobs/*/raw 下找（最多 50 个 job 目录）
-        const jobsRootRel = path.join('research_projects', saveDir, 'jobs')
-        const jobsRootAbs = path.join(SERVER_DATA_DIR, jobsRootRel)
-        try {
-          const ents = await fs.readdir(jobsRootAbs, { withFileTypes: true })
-          const dirs = ents.filter((x) => x && x.isDirectory()).map((x) => String(x.name || '')).filter(Boolean)
-          const cap = dirs.slice(0, 50)
-          for (const sub of cap) {
-            if (sub === jobId) continue
-            const ocid = String(localJob.openclawJobId || '').trim()
-            if (ocid && sub === ocid) continue
-            matched = await tryFolder(
-              path.join('research_projects', saveDir, 'jobs', sub, 'raw'),
-              'fallback_scanned_candidate',
-              true,
-            )
-            if (matched.matched) break
-          }
-        } catch (e) {
-          const code = e && typeof e === 'object' && 'code' in e ? String(e.code) : ''
-          if (code !== 'ENOENT') throw e
-        }
-      }
-
-      const outFolderPath = matched.matched ? matched.folderPath : primaryFolderRel.replace(/\\/g, '/')
-      const outFiles = matched.matched ? matched.files : []
-      const matchedStrategy = matched.matched ? matched.matchedStrategy : 'primary_jobId_raw'
-      const folderIsFallback = matched.matched ? matched.folderIsFallback : false
+      // 单文件夹原矿模型：只读标准目录 research_projects/<saveDir>/jobs/<jobId>/raw
+      const lr = await listMdFilesInAbsDir(primaryFolderAbs)
+      if (!lr.ok) throw lr.error
+      const outFolderPath = primaryFolderRel.replace(/\\/g, '/')
+      const outFiles = lr.files
 
       return ok(res, {
         jobId,
         saveDir,
         folderPath: outFolderPath,
         folderSource: 'story_forge_local',
-        folderIsFallback,
-        matchedStrategy,
+        folderIsFallback: false,
+        matchedStrategy: 'primary_jobId_raw',
         primaryFolderPath: primaryFolderRel.replace(/\\/g, '/'),
         primaryExists,
-        scannedFolders,
         debug,
         files: outFiles,
       })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_local_raw_md_list_error', msg)
+    }
+  })
+
+  /** 删除本地原矿 md（仅限 raw 文件夹） */
+  app.delete('/api/research/jobs/:jobId/local-raw-md-files/:fileId', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '').trim()
+      const fileId = String(req.params.fileId || '').trim()
+      if (!jobId || !fileId) return bad(res, 400, 'invalid_params', 'jobId 与 fileId 均不能为空。')
+      if (fileId.includes('/') || fileId.includes('\\') || fileId.includes('..')) {
+        return bad(res, 400, 'invalid_file_id', 'fileId 非法。')
+      }
+
+      const localJob = await getLocalResearchJob(jobId)
+      if (!localJob) return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
+      const saveDir = String(localJob.saveDir || '').trim()
+      if (!saveDir) return bad(res, 400, 'missing_save_dir', '该任务未返回 saveDir，无法定位本地原矿目录。')
+
+      const relDir = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
+      const absDir = path.join(SERVER_DATA_DIR, relDir)
+      const absFile = path.join(absDir, fileId)
+      const resolvedDir = path.resolve(absDir)
+      const resolvedFile = path.resolve(absFile)
+      if (!resolvedFile.startsWith(resolvedDir + path.sep) && resolvedFile !== resolvedDir) {
+        return bad(res, 400, 'invalid_file_id', 'fileId 越界。')
+      }
+      await fs.rm(resolvedFile, { force: true })
+      return ok(res, { ok: true, jobId, fileId })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_local_raw_md_delete_error', msg)
     }
   })
 
@@ -2475,54 +2358,13 @@ export function registerResearchRoutes(app) {
         return err
       }
 
-      // 手动归档链路必须收口：写入本地真源 .md + upsert RawMineArchive（rawFilePath 指向真源目录）
-      const body = req.body && typeof req.body === 'object' ? req.body : {}
-      const presetKey = String(body.presetKey || '').trim()
-      const jobId = String(body.jobId || '').trim()
-      const runId = String(body.runId || '').trim()
-      const rawMarkdown = String(body.rawMarkdown || '')
-      const title = typeof body.title === 'string' ? body.title.trim() : ''
-      if (!presetKey) return bad(res, 400, 'invalid_body', 'presetKey 不能为空。')
-      if (!jobId) return bad(res, 400, 'invalid_body', 'jobId 不能为空。')
-      if (!runId) return bad(res, 400, 'invalid_body', 'runId 不能为空。')
-      if (!rawMarkdown.trim()) return bad(res, 400, 'invalid_body', 'rawMarkdown 不能为空。')
-
-      const localJob = await getLocalResearchJob(jobId)
-      if (!localJob) return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
-      const saveDir = String(localJob.saveDir || '').trim()
-      if (!saveDir) return bad(res, 400, 'missing_save_dir', '该任务缺少 saveDir，无法写入本地真源目录。')
-
-      const filename = buildIngestRawMineFilename({ title, presetKey, runId })
-      const relDir = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
-      const relFile = path.join(relDir, filename).replace(/\\/g, '/')
-      const absFile = path.join(SERVER_DATA_DIR, relDir, filename)
-      await writeUtf8FileEnsureDir(absFile, rawMarkdown)
-
-      const up = await upsertRawMineArchive({
-        ...(title ? { title } : {}),
-        presetKey,
-        jobId,
-        runId,
-        rawMarkdown,
-        source: 'manual_archive',
-        rawFilePath: relFile,
-      })
-      if (!up.ok) return bad(res, 400, up.code, up.message, up.details)
-
-      const arch = up.archive
-      const remoteRawMdWrite = await tryWriteRemoteRawMdFromArchive(arch)
-      return ok(res, {
-        archive: arch,
-        duplicate: up.mode === 'updated',
-        localRawMdWrite: {
-          ok: true,
-          jobId,
-          saveDir,
-          filename,
-          relativeFilePath: relFile,
-        },
-        ...(remoteRawMdWrite ? { remoteRawMdWrite } : {}),
-      })
+      // 单文件夹原矿模型：不再提供“手动归档”为主流程能力
+      return bad(
+        res,
+        410,
+        'deprecated',
+        '已废弃：不再支持“归档为原矿”。原矿仅由 OpenClaw 执行完成后自动 push 回本服务并写入 raw 文件夹。',
+      )
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'raw_mine_create_error', msg)
