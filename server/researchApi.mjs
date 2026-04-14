@@ -102,15 +102,21 @@ import { buildRawMineRemoteMarkdownFilename } from './rawMineRemoteMdFilename.mj
 
 function pickJobSaveDirFromUpstream(j) {
   if (!j || typeof j !== 'object') return ''
-  const top = String(j.saveDir || j.save_dir || '').trim()
+  const top = String(j.saveDir || j.save_dir || j.savedir || '').trim()
   if (top) return top.toLowerCase()
   const md = j.metadata && typeof j.metadata === 'object' ? j.metadata : null
-  if (md && typeof md.saveDir === 'string' && String(md.saveDir).trim()) {
-    return String(md.saveDir).trim().toLowerCase()
+  if (md) {
+    const a = typeof md.saveDir === 'string' ? String(md.saveDir).trim() : ''
+    if (a) return a.toLowerCase()
+    const b = typeof md.save_dir === 'string' ? String(md.save_dir).trim() : ''
+    if (b) return b.toLowerCase()
   }
   const meta = j.meta && typeof j.meta === 'object' ? j.meta : null
-  if (meta && typeof meta.saveDir === 'string' && String(meta.saveDir).trim()) {
-    return String(meta.saveDir).trim().toLowerCase()
+  if (meta) {
+    const a = typeof meta.saveDir === 'string' ? String(meta.saveDir).trim() : ''
+    if (a) return a.toLowerCase()
+    const b = typeof meta.save_dir === 'string' ? String(meta.save_dir).trim() : ''
+    if (b) return b.toLowerCase()
   }
   return ''
 }
@@ -1043,6 +1049,8 @@ export function registerResearchRoutes(app) {
         scheduleValue,
         timezone,
         saveDir: saveNorm.saveDir,
+        // 兼容：部分 Admin 版本仅持久化 metadata.saveDir
+        metadata: { saveDir: saveNorm.saveDir },
       })
       if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
       const jobId = String(r.data?.jobId || r.data?.id || '').trim()
@@ -1100,6 +1108,7 @@ export function registerResearchRoutes(app) {
         ...(scheduleValue ? { scheduleValue } : {}),
         ...(timezone ? { timezone } : {}),
         ...(saveDirOut !== undefined ? { saveDir: saveDirOut } : {}),
+        ...(saveDirOut !== undefined ? { metadata: { saveDir: saveDirOut } } : {}),
       })
       if (!r.ok) return bad(res, 502, r.error.code, r.error.message, r.error.details)
       return ok(res, { upstream: r.data })
