@@ -1365,6 +1365,8 @@ export function ResearchJobsPage(props: {
         setNote('')
         setFollowUp(null)
         setErr(`手动运行失败：${r.error.code}: ${r.error.message}`)
+        // 失败时也必须刷新任务列表：否则界面仍显示「上一次触发」残留的 queued/ambiguous 状态，与顶部红字矛盾
+        await refresh()
         return
       }
       setErr('')
