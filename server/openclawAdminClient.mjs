@@ -46,6 +46,29 @@ export function loadOpenClawAdminConfig(env) {
   }
 }
 
+function safeTextPreview(text, max = 1600) {
+  const t = String(text ?? '')
+  if (t.length <= max) return t
+  return `${t.slice(0, max)}\n…（已截断，原长=${t.length}）`
+}
+
+function pickTraceIdFromHeaders(headers) {
+  try {
+    const candidates = [
+      headers?.get?.('x-trace-id'),
+      headers?.get?.('x-request-id'),
+      headers?.get?.('x-correlation-id'),
+    ]
+    for (const v of candidates) {
+      const s = String(v || '').trim()
+      if (s) return s
+    }
+  } catch {
+    /* ignore */
+  }
+  return ''
+}
+
 /**
  * 将 OpenClaw Admin 代理错误映射为对浏览器返回的 HTTP 状态。
  * - 上游 HTTP 错误：沿用 details.status（4xx/5xx）。
@@ -63,7 +86,7 @@ export function httpStatusFromOpenClawError(error) {
   return 502
 }
 
-async function requestJson(cfg, method, path, body) {
+async function requestJson(cfg, method, path, body, opts) {
   if (!hasValue(cfg?.baseUrl) || isPlaceholder(cfg.baseUrl) || !isLikelyHttpUrl(cfg.baseUrl)) {
     return {
       ok: false,
@@ -78,17 +101,27 @@ async function requestJson(cfg, method, path, body) {
   }
 
   const url = `${cfg.baseUrl}${path.startsWith('/') ? '' : '/'}${path}`
+  const traceId = String(opts?.traceId || '').trim()
+  const timeoutMs = opts?.timeoutMs !== undefined ? Number(opts.timeoutMs) : NaN
   const headers = {
     'content-type': 'application/json',
     'x-admin-token': cfg.token,
+    ...(traceId ? { 'x-trace-id': traceId } : {}),
   }
 
   try {
+    const controller = new AbortController()
+    let timer = null
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      timer = setTimeout(() => controller.abort(new Error(`timeout after ${timeoutMs}ms`)), timeoutMs)
+    }
     const resp = await fetch(url, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
     })
+    if (timer) clearTimeout(timer)
     const text = await resp.text()
     let parsed = null
     try {
@@ -97,58 +130,89 @@ async function requestJson(cfg, method, path, body) {
       parsed = { rawText: text }
     }
     if (!resp.ok) {
+      const upstreamTraceId = pickTraceIdFromHeaders(resp.headers)
+      const responseTextPreview = safeTextPreview(text)
+      const requestBodyPreview =
+        body === undefined ? '' : safeTextPreview(typeof body === 'string' ? body : JSON.stringify(body))
       return {
         ok: false,
         error: {
           code: 'openclaw_admin_http_error',
           message: `OpenClaw Admin API 失败（HTTP ${resp.status}）。`,
-          details: { status: resp.status, body: parsed },
+          details: {
+            status: resp.status,
+            method,
+            url,
+            traceId: upstreamTraceId || traceId || '',
+            requestBodyPreview,
+            responseTextPreview,
+            responseJson: parsed && typeof parsed === 'object' ? parsed : null,
+          },
         },
       }
     }
     return { ok: true, data: parsed }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
-    return { ok: false, error: { code: 'openclaw_admin_fetch_failed', message: msg } }
+    return {
+      ok: false,
+      error: {
+        code: 'openclaw_admin_fetch_failed',
+        message: msg,
+        details: {
+          method,
+          url,
+          traceId: String(opts?.traceId || '').trim(),
+        },
+      },
+    }
   }
 }
 
 export async function getCronStatus(cfg) {
-  return requestJson(cfg, 'GET', '/api/cron/status')
+  return requestJson(cfg, 'GET', '/api/cron/status', undefined, {})
 }
 
 export async function listJobs(cfg) {
-  return requestJson(cfg, 'GET', '/api/cron/jobs')
+  return requestJson(cfg, 'GET', '/api/cron/jobs', undefined, {})
 }
 
-export async function createJob(cfg, payload) {
-  return requestJson(cfg, 'POST', '/api/cron/jobs', payload)
+export async function createJob(cfg, payload, opts = {}) {
+  return requestJson(cfg, 'POST', '/api/cron/jobs', payload, opts)
 }
 
-export async function updateJob(cfg, jobId, payload) {
-  return requestJson(cfg, 'PATCH', `/api/cron/jobs/${encodeURIComponent(jobId)}`, payload)
+export async function updateJob(cfg, jobId, payload, opts = {}) {
+  return requestJson(
+    cfg,
+    'PATCH',
+    `/api/cron/jobs/${encodeURIComponent(jobId)}`,
+    payload,
+    opts,
+  )
 }
 
-export async function runJob(cfg, jobId) {
-  return requestJson(cfg, 'POST', `/api/cron/jobs/${encodeURIComponent(jobId)}/run`)
+export async function runJob(cfg, jobId, opts = {}) {
+  return requestJson(cfg, 'POST', `/api/cron/jobs/${encodeURIComponent(jobId)}/run`, undefined, opts)
 }
 
-export async function listRuns(cfg, jobId, limit) {
+export async function listRuns(cfg, jobId, limit, opts = {}) {
   const qs = limit ? `?limit=${encodeURIComponent(String(limit))}` : ''
-  return requestJson(cfg, 'GET', `/api/cron/jobs/${encodeURIComponent(jobId)}/runs${qs}`)
+  return requestJson(cfg, 'GET', `/api/cron/jobs/${encodeURIComponent(jobId)}/runs${qs}`, undefined, opts)
 }
 
-export async function getRunContent(cfg, jobId, runId) {
+export async function getRunContent(cfg, jobId, runId, opts = {}) {
   return requestJson(
     cfg,
     'GET',
     `/api/cron/jobs/${encodeURIComponent(jobId)}/runs/${encodeURIComponent(runId)}/content`,
+    undefined,
+    opts,
   )
 }
 
 /** Admin：列出某 job 安全目录下的远端 .md 原矿文件（未编码 id，由 Admin 返回）。 */
 export async function listJobRawMdFiles(cfg, jobId) {
-  return requestJson(cfg, 'GET', `/api/cron/jobs/${encodeURIComponent(jobId)}/raw-md-files`)
+  return requestJson(cfg, 'GET', `/api/cron/jobs/${encodeURIComponent(jobId)}/raw-md-files`, undefined, {})
 }
 
 /**
@@ -160,6 +224,8 @@ export async function getJobRawMdFileContent(cfg, jobId, fileId) {
     cfg,
     'GET',
     `/api/cron/jobs/${encodeURIComponent(jobId)}/raw-md-files/${encodedFileId}/content`,
+    undefined,
+    {},
   )
 }
 
@@ -182,10 +248,10 @@ export async function writeJobRawMdFile(cfg, jobId, payload) {
   return requestJson(cfg, 'POST', `/api/cron/jobs/${encodeURIComponent(id)}/raw-md-files`, {
     filename,
     content,
-  })
+  }, {})
 }
 
 export async function deleteJob(cfg, jobId) {
-  return requestJson(cfg, 'DELETE', `/api/cron/jobs/${encodeURIComponent(jobId)}`)
+  return requestJson(cfg, 'DELETE', `/api/cron/jobs/${encodeURIComponent(jobId)}`, undefined, {})
 }
 

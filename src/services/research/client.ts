@@ -66,6 +66,13 @@ export type ResearchJob = {
   lastTriggeredAt?: string | null
   lastTriggerStatus?: string
   lastTriggerError?: string
+  /** 执行层错误上下文（用于直观看到 OpenClaw 500 细节；旧数据可能为空） */
+  lastTriggerErrorStage?: string
+  lastTriggerErrorCode?: string
+  lastTriggerHttpStatus?: number | null
+  lastTriggerRequestUrl?: string
+  lastTriggerResponseBodyPreview?: string
+  lastTriggerTraceId?: string
   lastCronMinuteKey?: string
   schedulerLeaseUntil?: string | null
   lastRunId: string

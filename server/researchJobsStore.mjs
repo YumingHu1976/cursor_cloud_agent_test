@@ -76,6 +76,13 @@ function normalizeJob(raw, t) {
     lastTriggeredAt: raw?.lastTriggeredAt || null,
     lastTriggerStatus: String(raw?.lastTriggerStatus || '').trim() || '',
     lastTriggerError: String(raw?.lastTriggerError || '').trim() || '',
+    /** 更细粒度的执行层错误上下文（用于直观看到 OpenClaw 500 细节） */
+    lastTriggerErrorStage: String(raw?.lastTriggerErrorStage || '').trim() || '',
+    lastTriggerErrorCode: String(raw?.lastTriggerErrorCode || '').trim() || '',
+    lastTriggerHttpStatus: raw?.lastTriggerHttpStatus !== undefined ? Number(raw.lastTriggerHttpStatus) : null,
+    lastTriggerRequestUrl: String(raw?.lastTriggerRequestUrl || '').trim() || '',
+    lastTriggerResponseBodyPreview: String(raw?.lastTriggerResponseBodyPreview || '').trim() || '',
+    lastTriggerTraceId: String(raw?.lastTriggerTraceId || '').trim() || '',
     /** cron 去重：记录最近一次触发对应的 “分钟 key”（按任务时区计算） */
     lastCronMinuteKey: String(raw?.lastCronMinuteKey || '').trim() || '',
     /** 最小租约：避免短时间重复触发（单进程足够；非分布式锁） */
@@ -170,6 +177,13 @@ export async function updateLocalResearchJobSchedulerMeta(id, meta) {
     if (meta.lastTriggeredAt !== undefined) patch.lastTriggeredAt = meta.lastTriggeredAt
     if (typeof meta.lastTriggerStatus === 'string') patch.lastTriggerStatus = meta.lastTriggerStatus
     if (typeof meta.lastTriggerError === 'string') patch.lastTriggerError = meta.lastTriggerError
+    if (typeof meta.lastTriggerErrorStage === 'string') patch.lastTriggerErrorStage = meta.lastTriggerErrorStage
+    if (typeof meta.lastTriggerErrorCode === 'string') patch.lastTriggerErrorCode = meta.lastTriggerErrorCode
+    if (meta.lastTriggerHttpStatus !== undefined) patch.lastTriggerHttpStatus = meta.lastTriggerHttpStatus
+    if (typeof meta.lastTriggerRequestUrl === 'string') patch.lastTriggerRequestUrl = meta.lastTriggerRequestUrl
+    if (typeof meta.lastTriggerResponseBodyPreview === 'string')
+      patch.lastTriggerResponseBodyPreview = meta.lastTriggerResponseBodyPreview
+    if (typeof meta.lastTriggerTraceId === 'string') patch.lastTriggerTraceId = meta.lastTriggerTraceId
     if (typeof meta.lastCronMinuteKey === 'string') patch.lastCronMinuteKey = meta.lastCronMinuteKey
     if (meta.schedulerLeaseUntil !== undefined) patch.schedulerLeaseUntil = meta.schedulerLeaseUntil
   }

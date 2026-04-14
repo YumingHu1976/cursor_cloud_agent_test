@@ -67,6 +67,12 @@ export async function triggerResearchJobOnce(p) {
     lastTriggeredAt: now.toISOString(),
     lastTriggerStatus: 'triggering',
     lastTriggerError: '',
+    lastTriggerErrorStage: '',
+    lastTriggerErrorCode: '',
+    lastTriggerHttpStatus: null,
+    lastTriggerRequestUrl: '',
+    lastTriggerResponseBodyPreview: '',
+    lastTriggerTraceId: '',
   })
 
   let openclawJobId = String(local.openclawJobId || '').trim()
@@ -148,11 +154,22 @@ export async function triggerResearchJobOnce(p) {
       timezone: local.timezone,
       saveDir: local.saveDir,
       metadata: { saveDir: local.saveDir },
-    })
+    }, { traceId })
     if (!cr.ok) {
+      const det = cr.error?.details && typeof cr.error.details === 'object' ? cr.error.details : {}
+      const httpStatus = 'status' in det ? Number(det.status) : null
+      const reqUrl = 'url' in det ? String(det.url || '') : ''
+      const respPreview = 'responseTextPreview' in det ? String(det.responseTextPreview || '') : ''
+      const upstreamTraceId = 'traceId' in det ? String(det.traceId || '') : ''
       await updateLocalResearchJobSchedulerMeta(jobId, {
         lastTriggerStatus: 'failed',
         lastTriggerError: `${cr.error?.code || 'openclaw_error'}: ${cr.error?.message || 'OpenClaw 创建执行层任务失败'}`,
+        lastTriggerErrorStage: 'openclaw_admin_ensure_job_failed',
+        lastTriggerErrorCode: String(cr.error?.code || ''),
+        ...(httpStatus !== null && Number.isFinite(httpStatus) ? { lastTriggerHttpStatus: httpStatus } : {}),
+        ...(reqUrl ? { lastTriggerRequestUrl: reqUrl } : {}),
+        ...(respPreview ? { lastTriggerResponseBodyPreview: respPreview } : {}),
+        ...(upstreamTraceId ? { lastTriggerTraceId: upstreamTraceId } : {}),
       })
       logExecEvent('warn', 'research.openclaw.provision.failed', {
         traceId,
@@ -205,11 +222,22 @@ export async function triggerResearchJobOnce(p) {
     saveDir: local.saveDir,
     openclawJobId,
   })
-  const r = await runJob(adminCfg, openclawJobId)
+  const r = await runJob(adminCfg, openclawJobId, { traceId })
   if (!r.ok) {
+    const det = r.error?.details && typeof r.error.details === 'object' ? r.error.details : {}
+    const httpStatus = 'status' in det ? Number(det.status) : null
+    const reqUrl = 'url' in det ? String(det.url || '') : ''
+    const respPreview = 'responseTextPreview' in det ? String(det.responseTextPreview || '') : ''
+    const upstreamTraceId = 'traceId' in det ? String(det.traceId || '') : ''
     await updateLocalResearchJobSchedulerMeta(jobId, {
       lastTriggerStatus: 'failed',
       lastTriggerError: `${r.error?.code || 'openclaw_error'}: ${r.error?.message || 'OpenClaw 触发执行失败'}`,
+      lastTriggerErrorStage: 'openclaw_admin_trigger_run_failed',
+      lastTriggerErrorCode: String(r.error?.code || ''),
+      ...(httpStatus !== null && Number.isFinite(httpStatus) ? { lastTriggerHttpStatus: httpStatus } : {}),
+      ...(reqUrl ? { lastTriggerRequestUrl: reqUrl } : {}),
+      ...(respPreview ? { lastTriggerResponseBodyPreview: respPreview } : {}),
+      ...(upstreamTraceId ? { lastTriggerTraceId: upstreamTraceId } : {}),
     })
     logExecEvent('warn', 'research.openclaw.run.failed', {
       traceId,
@@ -222,7 +250,13 @@ export async function triggerResearchJobOnce(p) {
       errorCode: r.error?.code || 'openclaw_error',
       errorMessage: r.error?.message || 'OpenClaw 触发执行失败',
     })
-    return { ok: false, status: 502, code: r.error.code, message: r.error.message, details: r.error.details }
+    return {
+      ok: false,
+      status: 502,
+      code: r.error.code,
+      message: r.error.message,
+      details: { ...(r.error.details || {}), errorStage: 'openclaw_admin_trigger_run_failed' },
+    }
   }
 
   const u = r.data && typeof r.data === 'object' ? r.data : {}
@@ -230,7 +264,16 @@ export async function triggerResearchJobOnce(p) {
   if (runId) {
     await updateLocalResearchJobAfterRun(jobId, { lastRunId: runId, lastRunAt: now.toISOString() })
   }
-  await updateLocalResearchJobSchedulerMeta(jobId, { lastTriggerStatus: 'ok', lastTriggerError: '' })
+  await updateLocalResearchJobSchedulerMeta(jobId, {
+    lastTriggerStatus: 'ok',
+    lastTriggerError: '',
+    lastTriggerErrorStage: '',
+    lastTriggerErrorCode: '',
+    lastTriggerHttpStatus: null,
+    lastTriggerRequestUrl: '',
+    lastTriggerResponseBodyPreview: '',
+    lastTriggerTraceId: '',
+  })
 
   logExecEvent('info', 'research.openclaw.run.ok', {
     traceId,

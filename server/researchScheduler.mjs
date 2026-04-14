@@ -203,10 +203,8 @@ export function startResearchScheduler(opts = {}) {
             errorCode: r.code,
             errorMessage: r.message,
           })
-          await updateLocalResearchJobSchedulerMeta(job.id, {
-            lastTriggerStatus: 'failed',
-            lastTriggerError: `${r.code}: ${r.message}`,
-          })
+          // triggerResearchJobOnce 内部已写入 lastTriggerStatus/lastTriggerError 及更细粒度错误上下文；
+          // 此处避免覆盖，以免丢失 errorStage/httpStatus/responseBodyPreview 等字段。
         } else {
           logExecEvent('info', 'research.scheduler.trigger_ok', {
             traceId,
@@ -219,7 +217,7 @@ export function startResearchScheduler(opts = {}) {
             openclawJobId: r.openclawJobId,
             runId: r.runId || '',
           })
-          await updateLocalResearchJobSchedulerMeta(job.id, { lastTriggerStatus: 'ok', lastTriggerError: '' })
+          // triggerResearchJobOnce 内部已写入 ok 状态与清空错误字段
         }
       }
       const elapsed = Date.now() - startedAt

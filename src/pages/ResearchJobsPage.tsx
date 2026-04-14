@@ -2199,6 +2199,46 @@ export function ResearchJobsPage(props: {
                         {String(selected.lastTriggerError)}
                       </div>
                     ) : null}
+                    {selected.lastTriggerStatus === 'failed' &&
+                    (String(selected.lastTriggerErrorStage || '').trim() ||
+                      String(selected.lastTriggerErrorCode || '').trim() ||
+                      selected.lastTriggerHttpStatus !== undefined ||
+                      String(selected.lastTriggerRequestUrl || '').trim() ||
+                      String(selected.lastTriggerTraceId || '').trim() ||
+                      String(selected.lastTriggerResponseBodyPreview || '').trim()) ? (
+                      <div className="mt-2 rounded-md border border-red-400/15 bg-red-500/10 px-2.5 py-2 text-[11px] text-red-100/90">
+                        <div className="font-semibold text-red-100">OpenClaw 错误细节（透传）</div>
+                        <div className="mt-1 space-y-1 font-mono text-[10px] text-red-100/80">
+                          {String(selected.lastTriggerErrorStage || '').trim() ? (
+                            <div>errorStage: {String(selected.lastTriggerErrorStage)}</div>
+                          ) : null}
+                          {String(selected.lastTriggerErrorCode || '').trim() ? (
+                            <div>errorCode: {String(selected.lastTriggerErrorCode)}</div>
+                          ) : null}
+                          {selected.lastTriggerHttpStatus !== undefined && selected.lastTriggerHttpStatus !== null ? (
+                            <div>httpStatus: {String(selected.lastTriggerHttpStatus)}</div>
+                          ) : null}
+                          {String(selected.lastTriggerRequestUrl || '').trim() ? (
+                            <div className="break-all">requestUrl: {String(selected.lastTriggerRequestUrl)}</div>
+                          ) : null}
+                          {String(selected.lastTriggerTraceId || '').trim() ? (
+                            <div className="break-all">traceId: {String(selected.lastTriggerTraceId)}</div>
+                          ) : null}
+                          {String(selected.lastTriggerResponseBodyPreview || '').trim() ? (
+                            <details className="mt-1">
+                              <summary className="cursor-pointer select-none text-[10px] text-red-100/75">
+                                responseBodyPreview（展开/截断）
+                              </summary>
+                              <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded bg-black/30 p-2 text-[10px] text-red-50/90">
+                                {String(selected.lastTriggerResponseBodyPreview)}
+                              </pre>
+                            </details>
+                          ) : (
+                            <div className="text-red-100/60">responseBodyPreview: （无）</div>
+                          )}
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
 
