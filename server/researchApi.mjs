@@ -2475,36 +2475,54 @@ export function registerResearchRoutes(app) {
         return err
       }
 
-      const r = await createRawMineArchive(req.body || {})
-      if (!r.ok) {
-        if (r.code === 'raw_mine_duplicate') {
-          const existingId =
-            r.details && typeof r.details === 'object' && 'existingId' in r.details
-              ? String(r.details.existingId || '').trim()
-              : ''
-          if (!existingId) {
-            return bad(res, 409, r.code, r.message, r.details)
-          }
-          const existing = await getRawMineArchiveById(existingId)
-          if (!existing) {
-            return bad(res, 409, r.code, '该 run 已归档为原矿，但未能读取已存在档案以补写远端 .md。', {
-              ...(r.details || {}),
-              existingId,
-            })
-          }
-          const remoteRawMdWrite = await tryWriteRemoteRawMdFromArchive(existing)
-          return ok(res, {
-            archive: existing,
-            duplicate: true,
-            ...(remoteRawMdWrite ? { remoteRawMdWrite } : {}),
-          })
-        }
-        return bad(res, 400, r.code, r.message, r.details)
-      }
+      // 手动归档链路必须收口：写入本地真源 .md + upsert RawMineArchive（rawFilePath 指向真源目录）
+      const body = req.body && typeof req.body === 'object' ? req.body : {}
+      const presetKey = String(body.presetKey || '').trim()
+      const jobId = String(body.jobId || '').trim()
+      const runId = String(body.runId || '').trim()
+      const rawMarkdown = String(body.rawMarkdown || '')
+      const title = typeof body.title === 'string' ? body.title.trim() : ''
+      if (!presetKey) return bad(res, 400, 'invalid_body', 'presetKey 不能为空。')
+      if (!jobId) return bad(res, 400, 'invalid_body', 'jobId 不能为空。')
+      if (!runId) return bad(res, 400, 'invalid_body', 'runId 不能为空。')
+      if (!rawMarkdown.trim()) return bad(res, 400, 'invalid_body', 'rawMarkdown 不能为空。')
 
-      const arch = r.archive
+      const localJob = await getLocalResearchJob(jobId)
+      if (!localJob) return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
+      const saveDir = String(localJob.saveDir || '').trim()
+      if (!saveDir) return bad(res, 400, 'missing_save_dir', '该任务缺少 saveDir，无法写入本地真源目录。')
+
+      const filename = buildIngestRawMineFilename({ title, presetKey, runId })
+      const relDir = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
+      const relFile = path.join(relDir, filename).replace(/\\/g, '/')
+      const absFile = path.join(SERVER_DATA_DIR, relDir, filename)
+      await writeUtf8FileEnsureDir(absFile, rawMarkdown)
+
+      const up = await upsertRawMineArchive({
+        ...(title ? { title } : {}),
+        presetKey,
+        jobId,
+        runId,
+        rawMarkdown,
+        source: 'manual_archive',
+        rawFilePath: relFile,
+      })
+      if (!up.ok) return bad(res, 400, up.code, up.message, up.details)
+
+      const arch = up.archive
       const remoteRawMdWrite = await tryWriteRemoteRawMdFromArchive(arch)
-      return ok(res, { archive: arch, ...(remoteRawMdWrite ? { remoteRawMdWrite } : {}) })
+      return ok(res, {
+        archive: arch,
+        duplicate: up.mode === 'updated',
+        localRawMdWrite: {
+          ok: true,
+          jobId,
+          saveDir,
+          filename,
+          relativeFilePath: relFile,
+        },
+        ...(remoteRawMdWrite ? { remoteRawMdWrite } : {}),
+      })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'raw_mine_create_error', msg)

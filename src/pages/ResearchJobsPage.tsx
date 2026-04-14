@@ -1212,6 +1212,9 @@ export function ResearchJobsPage(props: {
       }
       setErr('')
       const rw = r.data.remoteRawMdWrite
+      const lw = (r.data as any).localRawMdWrite as
+        | { ok: true; saveDir?: string; filename?: string; relativeFilePath?: string }
+        | undefined
       let remoteLine = ''
       if (rw?.ok === true) {
         remoteLine =
@@ -1233,8 +1236,14 @@ export function ResearchJobsPage(props: {
           `（本地归档仍有效；可检查 Admin 与 OPENCLAW_ADMIN_* 配置后重试归档。）`
       }
       setNote(
-        `${r.data.duplicate === true ? '已存在本地原矿档案（重复归档被跳过），已尝试补写远端 .md。' : '已归档为原矿。'}（id=${r.data.archive.id}）。本地已写入 server/data/rawMineArchives.json。${remoteLine}`.trim(),
+        `${r.data.duplicate === true ? '已存在本地原矿档案（已覆盖更新），已尝试补写远端 .md。' : '已归档为原矿（写入本地真源目录）。'}（id=${r.data.archive.id}）。` +
+          `${lw?.relativeFilePath ? `\n\n本地真源写入：\n- file: ${lw.relativeFilePath}\n- saveDir: ${lw.saveDir ?? ''}` : ''}` +
+          `\n\n本地档案已更新：server/data/rawMineArchives.json。${remoteLine}`.trim(),
       )
+      // 归档成功后立刻刷新本地原矿列表：让“图2”立即出现 .md
+      if (remoteRawOpen && rawMineSource === 'local') {
+        void refreshRawMineList(selected.id)
+      }
       if (props.onOpenRawMineArchives) {
         setFollowUp('rawMine')
       }
