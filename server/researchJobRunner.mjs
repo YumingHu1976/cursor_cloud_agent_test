@@ -44,6 +44,29 @@ function readOpenClawTriggerTimeoutMs(env) {
   return Math.min(120_000, Math.max(1_000, Math.floor(raw)))
 }
 
+/** 从 OpenClaw Admin HTTP 错误里抽取可读原因（优先 JSON 字段，其次响应体预览）。 */
+function pickOpenClawAdminErrorDetail(err) {
+  if (!err || typeof err !== 'object') return ''
+  const det = err.details && typeof err.details === 'object' ? err.details : {}
+  const rj = det.responseJson
+  if (rj && typeof rj === 'object' && !Array.isArray(rj)) {
+    const o = rj
+    const nested = o.error && typeof o.error === 'object' ? o.error : null
+    const candidates = [
+      nested && typeof nested.message === 'string' ? nested.message : '',
+      typeof o.message === 'string' ? o.message : '',
+      typeof o.error === 'string' ? o.error : '',
+      typeof o.detail === 'string' ? o.detail : '',
+      typeof o.reason === 'string' ? o.reason : '',
+    ].map((s) => String(s || '').trim())
+    const hit = candidates.find((s) => s.length > 0)
+    if (hit) return hit
+  }
+  const prev = String(det.responseTextPreview || '').trim()
+  if (prev) return prev.length > 800 ? `${prev.slice(0, 800)}…` : prev
+  return ''
+}
+
 /**
  * 复用“手动运行一次”的服务端执行路径：
  * - job 定义真源在 Story Forge（本地 store）
@@ -371,9 +394,14 @@ export async function triggerResearchJobOnce(p) {
     const reqUrl = 'url' in det ? String(det.url || '') : ''
     const respPreview = 'responseTextPreview' in det ? String(det.responseTextPreview || '') : ''
     const upstreamTraceId = 'traceId' in det ? String(det.traceId || '') : ''
+    const detail = pickOpenClawAdminErrorDetail(r.error)
+    const humanErr = detail
+      ? `${r.error?.message || 'OpenClaw 触发执行失败'} — ${detail}`
+      : String(r.error?.message || 'OpenClaw 触发执行失败')
+
     await updateLocalResearchJobSchedulerMeta(jobId, {
       lastTriggerStatus: 'failed',
-      lastTriggerError: `${r.error?.code || 'openclaw_error'}: ${r.error?.message || 'OpenClaw 触发执行失败'}`,
+      lastTriggerError: `${r.error?.code || 'openclaw_error'}: ${humanErr}`,
       lastTriggerErrorStage: 'openclaw_admin_trigger_run_failed',
       lastTriggerErrorCode: String(r.error?.code || ''),
       ...(httpStatus !== null && Number.isFinite(httpStatus) ? { lastTriggerHttpStatus: httpStatus } : {}),
@@ -385,8 +413,8 @@ export async function triggerResearchJobOnce(p) {
       execStatus: 'failed',
       execTraceId: traceId,
       execFinishedAt: new Date().toISOString(),
-      execErrorCode: String(r.error?.code || 'openclaw_error'),
-      execErrorMessage: String(r.error?.message || 'OpenClaw 触发执行失败'),
+      execErrorCode: String(r.error?.code || 'openclaw_admin_http_error'),
+      execErrorMessage: humanErr,
     })
     logExecEvent('warn', 'research.openclaw.run.failed', {
       traceId,
