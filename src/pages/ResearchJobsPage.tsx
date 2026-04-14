@@ -1117,9 +1117,23 @@ export function ResearchJobsPage(props: {
       const rw = r.data.remoteRawMdWrite
       let remoteLine = ''
       if (rw?.ok === true) {
-        remoteLine = ` 已通过 Admin 写入远端原矿：${rw.filename}（folderPath=${rw.folderPath ?? '—'}，folderSource=${rw.folderSource ?? '—'}，fallback=${rw.folderIsFallback ? '是' : '否'}）。`
+        remoteLine =
+          `\n\n远端写入成功：\n` +
+          `- filename: ${rw.filename}\n` +
+          `- folderSource: ${rw.folderSource ?? '—'}\n` +
+          `- folderIsFallback: ${rw.folderIsFallback ? 'true' : 'false'}\n` +
+          `- folderPath: ${rw.folderPath ?? '—'}`
       } else if (rw && rw.ok === false) {
-        remoteLine = ` 远端写入未成功：${rw.error?.code ?? 'unknown'} — ${rw.error?.message ?? ''}。本地归档仍有效；可检查 Admin 与 OPENCLAW_ADMIN_* 配置后重试归档。`
+        const st =
+          rw.error?.details && typeof rw.error.details === 'object' && 'status' in rw.error.details
+            ? Number((rw.error.details as { status?: unknown }).status)
+            : NaN
+        const stText = Number.isFinite(st) ? `（HTTP ${st}）` : ''
+        remoteLine =
+          `\n\n远端写入失败${stText}：\n` +
+          `- error.code: ${rw.error?.code ?? 'unknown'}\n` +
+          `- error.message: ${rw.error?.message ?? ''}\n` +
+          `（本地归档仍有效；可检查 Admin 与 OPENCLAW_ADMIN_* 配置后重试归档。）`
       }
       setNote(
         `已归档为原矿（id=${r.data.archive.id}）。本地已写入 server/data/rawMineArchives.json。${remoteLine}`.trim(),
