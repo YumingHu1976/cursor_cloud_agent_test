@@ -5,7 +5,7 @@ import {
   updateLocalResearchJobAfterRun,
   updateLocalResearchJobSchedulerMeta,
 } from './researchJobsStore.mjs'
-import { getResearchPresetForJob } from './researchPresetsStore.mjs'
+import { getResearchPresetForJob } from './miningPresetsStore.mjs'
 import { logExecEvent, newExecTraceId } from './execLog.mjs'
 
 /**
