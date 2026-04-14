@@ -75,6 +75,14 @@ export type ResearchJob = {
   lastTriggerTraceId?: string
   lastCronMinuteKey?: string
   schedulerLeaseUntil?: string | null
+  execStatus?: 'idle' | 'queued' | 'running' | 'succeeded' | 'failed' | string
+  execTraceId?: string
+  execRunId?: string
+  execAcceptedAt?: string | null
+  execFinishedAt?: string | null
+  execErrorCode?: string
+  execErrorMessage?: string
+  execRawFilePath?: string
   lastRunId: string
   lastRunAt: string | null
   lastRunStatus: string
@@ -242,7 +250,14 @@ export async function runJob(id: string): Promise<ApiResp<ResearchRunTriggerData
 export async function listRuns(
   id: string,
   limit = 10,
-): Promise<ApiResp<{ jobId: string; limit: number; count: number; runs: ResearchRunItem[] }>> {
+): Promise<
+  ApiResp<{
+    jobId: string
+    limit: number
+    count: number
+    runs: ResearchRunItem[]
+  }>
+> {
   return requestJson(`/api/research/jobs/${encodeURIComponent(id)}/runs?limit=${encodeURIComponent(String(limit))}`)
 }
 

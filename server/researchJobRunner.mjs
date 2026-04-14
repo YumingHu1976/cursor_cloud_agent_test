@@ -3,6 +3,7 @@ import {
   getLocalResearchJob,
   setLocalResearchJobOpenclawJobId,
   updateLocalResearchJobAfterRun,
+  updateLocalResearchJobExecStatus,
   updateLocalResearchJobSchedulerMeta,
 } from './researchJobsStore.mjs'
 import { getResearchPresetForJob } from './miningPresetsStore.mjs'
@@ -65,7 +66,8 @@ export async function triggerResearchJobOnce(p) {
   const now = new Date()
   await updateLocalResearchJobSchedulerMeta(jobId, {
     lastTriggeredAt: now.toISOString(),
-    lastTriggerStatus: 'triggering',
+    // 触发链路只负责“受理执行”，不代表已完成；此处用 queued 表示 accepted 级语义。
+    lastTriggerStatus: 'queued',
     lastTriggerError: '',
     lastTriggerErrorStage: '',
     lastTriggerErrorCode: '',
@@ -73,6 +75,16 @@ export async function triggerResearchJobOnce(p) {
     lastTriggerRequestUrl: '',
     lastTriggerResponseBodyPreview: '',
     lastTriggerTraceId: '',
+  })
+  await updateLocalResearchJobExecStatus(jobId, {
+    execStatus: 'queued',
+    execTraceId: traceId,
+    execRunId: '',
+    execAcceptedAt: now.toISOString(),
+    execFinishedAt: null,
+    execErrorCode: '',
+    execErrorMessage: '',
+    execRawFilePath: '',
   })
 
   let openclawJobId = String(local.openclawJobId || '').trim()
@@ -91,6 +103,13 @@ export async function triggerResearchJobOnce(p) {
         lastTriggerStatus: 'failed',
         lastTriggerError: 'presetKey 不存在或已禁用，无法执行。',
       })
+      await updateLocalResearchJobExecStatus(jobId, {
+        execStatus: 'failed',
+        execTraceId: traceId,
+        execFinishedAt: new Date().toISOString(),
+        execErrorCode: 'invalid_preset',
+        execErrorMessage: 'presetKey 不存在或已禁用，无法执行。',
+      })
       logExecEvent('warn', 'research.openclaw.provision.failed', {
         traceId,
         triggerSource,
@@ -107,6 +126,13 @@ export async function triggerResearchJobOnce(p) {
       await updateLocalResearchJobSchedulerMeta(jobId, {
         lastTriggerStatus: 'failed',
         lastTriggerError: 'presetKey 已禁用，无法执行。',
+      })
+      await updateLocalResearchJobExecStatus(jobId, {
+        execStatus: 'failed',
+        execTraceId: traceId,
+        execFinishedAt: new Date().toISOString(),
+        execErrorCode: 'preset_disabled',
+        execErrorMessage: 'presetKey 已禁用，无法执行。',
       })
       logExecEvent('warn', 'research.openclaw.provision.failed', {
         traceId,
@@ -126,6 +152,13 @@ export async function triggerResearchJobOnce(p) {
       await updateLocalResearchJobSchedulerMeta(jobId, {
         lastTriggerStatus: 'failed',
         lastTriggerError: `preset ${local.presetKey} 未配置 prompt。`,
+      })
+      await updateLocalResearchJobExecStatus(jobId, {
+        execStatus: 'failed',
+        execTraceId: traceId,
+        execFinishedAt: new Date().toISOString(),
+        execErrorCode: 'preset_missing_prompt',
+        execErrorMessage: `preset ${local.presetKey} 未配置 prompt。`,
       })
       logExecEvent('warn', 'research.openclaw.provision.failed', {
         traceId,
@@ -171,6 +204,13 @@ export async function triggerResearchJobOnce(p) {
         ...(respPreview ? { lastTriggerResponseBodyPreview: respPreview } : {}),
         ...(upstreamTraceId ? { lastTriggerTraceId: upstreamTraceId } : {}),
       })
+      await updateLocalResearchJobExecStatus(jobId, {
+        execStatus: 'failed',
+        execTraceId: traceId,
+        execFinishedAt: new Date().toISOString(),
+        execErrorCode: String(cr.error?.code || 'openclaw_error'),
+        execErrorMessage: String(cr.error?.message || 'OpenClaw 创建执行层任务失败'),
+      })
       logExecEvent('warn', 'research.openclaw.provision.failed', {
         traceId,
         triggerSource,
@@ -188,6 +228,13 @@ export async function triggerResearchJobOnce(p) {
       await updateLocalResearchJobSchedulerMeta(jobId, {
         lastTriggerStatus: 'failed',
         lastTriggerError: 'OpenClaw 返回缺少 jobId。',
+      })
+      await updateLocalResearchJobExecStatus(jobId, {
+        execStatus: 'failed',
+        execTraceId: traceId,
+        execFinishedAt: new Date().toISOString(),
+        execErrorCode: 'upstream_invalid_response',
+        execErrorMessage: 'OpenClaw 返回缺少 jobId。',
       })
       logExecEvent('warn', 'research.openclaw.provision.failed', {
         traceId,
@@ -239,6 +286,13 @@ export async function triggerResearchJobOnce(p) {
       ...(respPreview ? { lastTriggerResponseBodyPreview: respPreview } : {}),
       ...(upstreamTraceId ? { lastTriggerTraceId: upstreamTraceId } : {}),
     })
+    await updateLocalResearchJobExecStatus(jobId, {
+      execStatus: 'failed',
+      execTraceId: traceId,
+      execFinishedAt: new Date().toISOString(),
+      execErrorCode: String(r.error?.code || 'openclaw_error'),
+      execErrorMessage: String(r.error?.message || 'OpenClaw 触发执行失败'),
+    })
     logExecEvent('warn', 'research.openclaw.run.failed', {
       traceId,
       triggerSource,
@@ -265,7 +319,7 @@ export async function triggerResearchJobOnce(p) {
     await updateLocalResearchJobAfterRun(jobId, { lastRunId: runId, lastRunAt: now.toISOString() })
   }
   await updateLocalResearchJobSchedulerMeta(jobId, {
-    lastTriggerStatus: 'ok',
+    lastTriggerStatus: 'queued',
     lastTriggerError: '',
     lastTriggerErrorStage: '',
     lastTriggerErrorCode: '',
@@ -273,6 +327,15 @@ export async function triggerResearchJobOnce(p) {
     lastTriggerRequestUrl: '',
     lastTriggerResponseBodyPreview: '',
     lastTriggerTraceId: '',
+  })
+  await updateLocalResearchJobExecStatus(jobId, {
+    execStatus: 'queued',
+    execTraceId: traceId,
+    execRunId: runId || '',
+    execAcceptedAt: now.toISOString(),
+    execFinishedAt: null,
+    execErrorCode: '',
+    execErrorMessage: '',
   })
 
   logExecEvent('info', 'research.openclaw.run.ok', {

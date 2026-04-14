@@ -87,6 +87,23 @@ function normalizeJob(raw, t) {
     lastCronMinuteKey: String(raw?.lastCronMinuteKey || '').trim() || '',
     /** 最小租约：避免短时间重复触发（单进程足够；非分布式锁） */
     schedulerLeaseUntil: raw?.schedulerLeaseUntil || null,
+    /**
+     * 异步执行状态（Story Forge 真源）：用于把“触发受理”与“执行完成/落盘”拆开。
+     * - idle: 默认/未知
+     * - queued: 已受理（accepted），等待或刚启动
+     * - running: 执行中（可选）
+     * - succeeded: 已回调成功，raw 已落盘
+     * - failed: 已回调失败或触发失败（记录 error）
+     */
+    execStatus: String(raw?.execStatus || '').trim() || 'idle',
+    execTraceId: String(raw?.execTraceId || '').trim() || '',
+    execRunId: String(raw?.execRunId || '').trim() || '',
+    execAcceptedAt: raw?.execAcceptedAt || null,
+    execFinishedAt: raw?.execFinishedAt || null,
+    execErrorCode: String(raw?.execErrorCode || '').trim() || '',
+    execErrorMessage: String(raw?.execErrorMessage || '').trim() || '',
+    /** 成功回调后落盘的 raw 相对路径（相对 server/data）；便于 UI 直观确认“已落盘” */
+    execRawFilePath: String(raw?.execRawFilePath || '').trim() || '',
     lastRunId: String(raw?.lastRunId || '').trim() || '',
     lastRunAt: raw?.lastRunAt || null,
     lastRunStatus: String(raw?.lastRunStatus || '').trim() || '',
@@ -186,6 +203,21 @@ export async function updateLocalResearchJobSchedulerMeta(id, meta) {
     if (typeof meta.lastTriggerTraceId === 'string') patch.lastTriggerTraceId = meta.lastTriggerTraceId
     if (typeof meta.lastCronMinuteKey === 'string') patch.lastCronMinuteKey = meta.lastCronMinuteKey
     if (meta.schedulerLeaseUntil !== undefined) patch.schedulerLeaseUntil = meta.schedulerLeaseUntil
+  }
+  return patchLocalResearchJob(id, patch)
+}
+
+export async function updateLocalResearchJobExecStatus(id, execPatch) {
+  const patch = {}
+  if (execPatch && typeof execPatch === 'object') {
+    if (typeof execPatch.execStatus === 'string') patch.execStatus = execPatch.execStatus
+    if (typeof execPatch.execTraceId === 'string') patch.execTraceId = execPatch.execTraceId
+    if (typeof execPatch.execRunId === 'string') patch.execRunId = execPatch.execRunId
+    if (execPatch.execAcceptedAt !== undefined) patch.execAcceptedAt = execPatch.execAcceptedAt
+    if (execPatch.execFinishedAt !== undefined) patch.execFinishedAt = execPatch.execFinishedAt
+    if (typeof execPatch.execErrorCode === 'string') patch.execErrorCode = execPatch.execErrorCode
+    if (typeof execPatch.execErrorMessage === 'string') patch.execErrorMessage = execPatch.execErrorMessage
+    if (typeof execPatch.execRawFilePath === 'string') patch.execRawFilePath = execPatch.execRawFilePath
   }
   return patchLocalResearchJob(id, patch)
 }

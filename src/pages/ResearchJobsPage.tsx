@@ -1380,7 +1380,7 @@ export function ResearchJobsPage(props: {
       ].filter(Boolean)
       setNote(
         triggered || accepted || upstreamOk
-          ? `已受理（${bits.join(' · ')}）。约 1.5 秒后自动刷新 runs 与任务列表…`
+          ? `已受理（${bits.join(' · ')}）。该操作仅代表触发成功（accepted），最终原矿会在 OpenClaw 完成后通过回调落盘到 raw 文件夹。约 1.5 秒后自动刷新 runs 与任务列表…`
           : `调用已返回（${bits.join(' · ')}）。约 1.5 秒后仍会尝试刷新 runs；若仍无新 run 请点「刷新 runs」。`,
       )
       await refresh()
@@ -2127,6 +2127,51 @@ export function ResearchJobsPage(props: {
                         </div>
                       )}
                     </div>
+                    <div className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-white/45">
+                        异步执行状态（以回调落盘为准）
+                      </div>
+                      <div className="mt-2 grid gap-2 text-[11px] text-white/70 sm:grid-cols-2">
+                        <div className="min-w-0">
+                          <div className="text-white/45">execStatus</div>
+                          <div className="mt-0.5 truncate text-white/85">
+                            {String((selected as unknown as { execStatus?: string }).execStatus || 'idle')}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-white/45">execTraceId</div>
+                          <div className="mt-0.5 truncate text-white/85">
+                            {String((selected as unknown as { execTraceId?: string }).execTraceId || '—')}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-white/45">execRunId</div>
+                          <div className="mt-0.5 truncate text-white/85">
+                            {String((selected as unknown as { execRunId?: string }).execRunId || '—')}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-white/45">raw 落盘路径</div>
+                          <div className="mt-0.5 truncate text-white/85">
+                            {String((selected as unknown as { execRawFilePath?: string }).execRawFilePath || '—')}
+                          </div>
+                        </div>
+                      </div>
+                      {String((selected as unknown as { execErrorMessage?: string }).execErrorMessage || '').trim() ? (
+                        <div className="mt-2 rounded-md border border-red-400/15 bg-red-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-red-100/90">
+                          <span className="font-semibold text-red-100">执行失败：</span>
+                          {String((selected as unknown as { execErrorCode?: string }).execErrorCode || '') ? (
+                            <span className="font-mono">
+                              {String((selected as unknown as { execErrorCode?: string }).execErrorCode)}:{' '}
+                            </span>
+                          ) : null}
+                          {String((selected as unknown as { execErrorMessage?: string }).execErrorMessage)}
+                        </div>
+                      ) : null}
+                      <div className="mt-2 text-[11px] text-white/45">
+                        提示：点击“运行一次”只代表已受理（accepted），最终是否成功与原矿是否落盘，以 OpenClaw 的异步回调为准。
+                      </div>
+                    </div>
                     {String(selected.lastTriggerError || '').trim() ? (
                       <div className="mt-2 rounded-md border border-amber-400/20 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-amber-100/90">
                         <span className="font-semibold text-amber-100">调度错误：</span>
@@ -2188,6 +2233,22 @@ export function ResearchJobsPage(props: {
                       <Field label="enabled（真源）" value={String(selected.enabled)} />
                       <Field label="schedule（真源，原始）" value={`${selected.scheduleType}:${selected.scheduleValue}`} />
                       <Field label="timezone（真源）" value={selected.timezone} />
+                      <Field
+                        label="execStatus（异步执行）"
+                        value={String((selected as unknown as { execStatus?: string }).execStatus || 'idle')}
+                      />
+                      <Field
+                        label="execTraceId（异步执行）"
+                        value={String((selected as unknown as { execTraceId?: string }).execTraceId || '-')}
+                      />
+                      <Field
+                        label="execRunId（异步执行）"
+                        value={String((selected as unknown as { execRunId?: string }).execRunId || '-')}
+                      />
+                      <Field
+                        label="execRawFilePath（落盘路径）"
+                        value={String((selected as unknown as { execRawFilePath?: string }).execRawFilePath || '-')}
+                      />
                       <Field
                         label="上次调度触发（真源，原始）"
                         value={selected.lastTriggeredAt ? String(selected.lastTriggeredAt) : '-'}

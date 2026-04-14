@@ -63,6 +63,7 @@ import {
   listLocalResearchJobs,
   patchLocalResearchJob,
   removeLocalResearchJob,
+  updateLocalResearchJobExecStatus,
 } from './researchJobsStore.mjs'
 import { triggerResearchJobOnce } from './researchJobRunner.mjs'
 import { logExecEvent, newExecTraceId } from './execLog.mjs'
@@ -321,6 +322,60 @@ function normalizeRunTriggerBody(upstream) {
   const runId = String(u.runId || u.run_id || u.run?.id || '').trim()
 
   return { triggered, accepted, upstreamOk, runId, upstream: u }
+}
+
+function pickRunIdFromAdminRunRow(r) {
+  const row = r && typeof r === 'object' ? r : {}
+  const nested =
+    row.run && typeof row.run === 'object' && !Array.isArray(row.run) ? row.run : null
+  const candidates = [
+    row.id,
+    row.runId,
+    row.run_id,
+    row.executionId,
+    row.execution_id,
+    row.executionID,
+    row.sessionId,
+    row.session_id,
+    nested?.id,
+    nested?.runId,
+    nested?.run_id,
+    row.taskId,
+    row.task_id,
+  ]
+  for (const v of candidates) {
+    if (typeof v === 'string') {
+      const t = v.trim()
+      if (t) return t
+    }
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      const t = String(v).trim()
+      if (t) return t
+    }
+  }
+  return ''
+}
+
+function normalizeRunRowStatus(r) {
+  const row = r && typeof r === 'object' ? r : {}
+  return String(row.status ?? row.state ?? '').trim().toLowerCase()
+}
+
+function runRowLooksSuccessful(r) {
+  const st = normalizeRunRowStatus(r)
+  if (!st) return false
+  if (st === 'ok' || st === 'success' || st === 'succeeded' || st === 'done' || st === 'completed') return true
+  if (st === 'failed' || st === 'error' || st === 'canceled' || st === 'cancelled') return false
+  const row = r && typeof r === 'object' ? r : {}
+  const finishedAt = typeof row.finishedAt === 'string' ? row.finishedAt : typeof row.finished_at === 'string' ? row.finished_at : ''
+  if (finishedAt && (st === '' || st === 'unknown')) return true
+  return false
+}
+
+function sanitizeRunIdForFilename(runId) {
+  const id = String(runId || '').trim()
+  if (!id) return ''
+  return id.replace(/[^a-zA-Z0-9._-]+/g, '_')
 }
 
 export function registerResearchRoutes(app) {
@@ -1182,6 +1237,17 @@ export function registerResearchRoutes(app) {
         contentLength: content.length,
       })
 
+      // 异步执行模型：以“成功回调 + 落盘成功”为 succeeded 的唯一判定
+      await updateLocalResearchJobExecStatus(jobId, {
+        execStatus: 'succeeded',
+        execTraceId: traceId,
+        execRunId: runId,
+        execFinishedAt: new Date().toISOString(),
+        execErrorCode: '',
+        execErrorMessage: '',
+        execRawFilePath: wr.relFile,
+      })
+
       logExecEvent('info', 'research.ingest.file_written', {
         traceId,
         triggerSource: source,
@@ -1261,6 +1327,57 @@ export function registerResearchRoutes(app) {
         /* ignore */
       }
       return bad(res, 500, 'research_ingest_raw_mine_error', msg)
+    }
+  })
+
+  /**
+   * OpenClaw 失败/状态回调：run 执行状态变化时推回 Story Forge（异步，不依赖触发链路仍存活）
+   * body: { status: 'failed' | 'running' | 'queued' | 'succeeded', runId?, traceId?, errorCode?, errorMessage? }
+   */
+  app.post('/api/research/jobs/:jobId/run-status', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '').trim()
+      if (!jobId) return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
+
+      const ingestToken = String(process.env.STORYFORGE_INGEST_TOKEN || '').trim()
+      if (ingestToken) {
+        const tok = readBearerToken(req)
+        if (!tok) return bad(res, 401, 'missing_token', '缺少 Bearer token。')
+        if (tok !== ingestToken) return bad(res, 403, 'invalid_token', 'token 无效。')
+      }
+
+      const b = req.body && typeof req.body === 'object' ? req.body : {}
+      const headerTraceId0 = String(req.headers['x-trace-id'] || '').trim()
+      const traceId = String(b.traceId || b.execTraceId || '').trim() || headerTraceId0 || newExecTraceId('cb')
+      const runId = String(b.runId || '').trim()
+      const status0 = String(b.status || '').trim().toLowerCase()
+      const errorCode = String(b.errorCode || b.code || '').trim()
+      const errorMessage = String(b.errorMessage || b.message || '').trim()
+
+      const nextStatus =
+        status0 === 'running'
+          ? 'running'
+          : status0 === 'queued'
+            ? 'queued'
+            : status0 === 'succeeded'
+              ? 'succeeded'
+              : 'failed'
+
+      await updateLocalResearchJobExecStatus(jobId, {
+        execStatus: nextStatus,
+        execTraceId: traceId,
+        execRunId: runId,
+        ...(nextStatus === 'failed' || nextStatus === 'succeeded'
+          ? { execFinishedAt: new Date().toISOString() }
+          : {}),
+        execErrorCode: nextStatus === 'failed' ? errorCode : '',
+        execErrorMessage: nextStatus === 'failed' ? errorMessage : '',
+      })
+
+      return ok(res, { ok: true, jobId, status: nextStatus, runId, traceId })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_run_status_error', msg)
     }
   })
 
