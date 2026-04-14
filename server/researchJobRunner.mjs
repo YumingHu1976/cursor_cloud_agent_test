@@ -9,6 +9,34 @@ import {
 import { getResearchPresetForJob } from './miningPresetsStore.mjs'
 import { logExecEvent, newExecTraceId } from './execLog.mjs'
 
+function isTimeoutMessage(msg) {
+  const s = String(msg || '').toLowerCase()
+  return s.includes('timeout') || s.includes('timed out') || s.includes('aborted')
+}
+
+/**
+ * 触发 run 的唯一目标是“尽快让执行层受理”。在网关/反代不稳定时，run 可能已被受理但返回 5xx/超时。
+ * 这里用最小启发式：遇到明显的超时/网关错误时，将其视为“可能已受理”，返回 queued 并等待异步回调定案。
+ */
+function shouldAssumeAcceptedOnTriggerError(err) {
+  if (!err || typeof err !== 'object') return false
+  const code = String(err.code || '').trim()
+  if (code === 'openclaw_admin_fetch_failed') {
+    return isTimeoutMessage(err.message)
+  }
+  if (code !== 'openclaw_admin_http_error') return false
+  const det = err.details && typeof err.details === 'object' ? err.details : {}
+  const st = 'status' in det ? Number(det.status) : NaN
+  if (![500, 502, 503, 504].includes(st)) return false
+  const resp = 'responseTextPreview' in det ? String(det.responseTextPreview || '') : ''
+  const rlow = resp.toLowerCase()
+  // 常见反代/网关超时页（HTML/关键词），不代表执行层未受理
+  if (rlow.includes('<html') || rlow.includes('gateway') || rlow.includes('timeout') || rlow.includes('upstream')) {
+    return true
+  }
+  return false
+}
+
 /**
  * 复用“手动运行一次”的服务端执行路径：
  * - job 定义真源在 Story Forge（本地 store）
@@ -269,8 +297,62 @@ export async function triggerResearchJobOnce(p) {
     saveDir: local.saveDir,
     openclawJobId,
   })
-  const r = await runJob(adminCfg, openclawJobId, { traceId })
+  // 触发应尽快返回；避免因网关/反代卡住导致调用方误以为“没受理”
+  const r = await runJob(adminCfg, openclawJobId, { traceId, timeoutMs: 8000 })
   if (!r.ok) {
+    // 如果是“可能已受理但返回异常”，不要把任务标为 failed；保持 queued 等回调定案
+    if (shouldAssumeAcceptedOnTriggerError(r.error)) {
+      const det = r.error?.details && typeof r.error.details === 'object' ? r.error.details : {}
+      const reqUrl = 'url' in det ? String(det.url || '') : ''
+      const respPreview = 'responseTextPreview' in det ? String(det.responseTextPreview || '') : ''
+      const upstreamTraceId = 'traceId' in det ? String(det.traceId || '') : ''
+
+      await updateLocalResearchJobSchedulerMeta(jobId, {
+        lastTriggerStatus: 'queued',
+        lastTriggerError: `OpenClaw 触发请求异常（${r.error?.code || 'openclaw_error'}），但可能已受理；将等待异步回调定案。`,
+        lastTriggerErrorStage: 'openclaw_admin_trigger_run_ambiguous',
+        lastTriggerErrorCode: String(r.error?.code || ''),
+        ...(reqUrl ? { lastTriggerRequestUrl: reqUrl } : {}),
+        ...(respPreview ? { lastTriggerResponseBodyPreview: respPreview } : {}),
+        ...(upstreamTraceId ? { lastTriggerTraceId: upstreamTraceId } : {}),
+      })
+      await updateLocalResearchJobExecStatus(jobId, {
+        execStatus: 'queued',
+        execTraceId: traceId,
+        execRunId: '',
+        execAcceptedAt: now.toISOString(),
+        execFinishedAt: null,
+        execErrorCode: '',
+        execErrorMessage: '',
+      })
+
+      logExecEvent('warn', 'research.openclaw.run.ambiguous_accepted', {
+        traceId,
+        triggerSource,
+        status: 'queued',
+        jobId,
+        presetKey: local.presetKey,
+        saveDir: local.saveDir,
+        openclawJobId,
+        errorCode: r.error?.code || 'openclaw_error',
+        errorMessage: r.error?.message || 'OpenClaw 触发请求异常（可能已受理）',
+      })
+
+      return {
+        ok: true,
+        jobId,
+        triggerSource,
+        traceId,
+        openclawJobId,
+        runId: '',
+        upstream: {
+          accepted: true,
+          assumedAccepted: true,
+          error: r.error,
+        },
+      }
+    }
+
     const det = r.error?.details && typeof r.error.details === 'object' ? r.error.details : {}
     const httpStatus = 'status' in det ? Number(det.status) : null
     const reqUrl = 'url' in det ? String(det.url || '') : ''
