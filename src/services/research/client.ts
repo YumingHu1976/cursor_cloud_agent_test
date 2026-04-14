@@ -319,6 +319,16 @@ export async function getRemoteRawMdContent(
 /** 本地原矿真源：GET /api/research/jobs/:jobId/local-raw-md-files */
 export type LocalRawMdListPayload = RemoteRawMdListPayload & {
   saveDir?: string
+  primaryFolderPath?: string
+  primaryExists?: boolean
+  scannedFolders?: { strategy: string; folderPath: string; exists: boolean; fileCount: number }[]
+  matchedStrategy?: string
+  debug?: {
+    jobId?: string
+    localJobId?: string
+    saveDir?: string
+    openclawJobId?: string
+  }
 }
 
 /** 本地原矿真源：GET /api/research/jobs/:jobId/local-raw-md-files/:fileId/content */
@@ -328,6 +338,33 @@ export async function listLocalRawMdFiles(
   jobId: string,
 ): Promise<ApiResp<LocalRawMdListPayload>> {
   return requestJson(`/api/research/jobs/${encodeURIComponent(jobId)}/local-raw-md-files`)
+}
+
+export type MigrateLocalRawResult = {
+  ok: true
+  jobId: string
+  saveDir: string
+  sourceFolderPath: string
+  targetFolderPath: string
+  matchedStrategyBefore: string
+  copiedCount: number
+  skippedExistingCount: number
+  failedCount: number
+  updatedArchiveCount: number
+  copiedFiles: string[]
+  skippedFiles: string[]
+  failedFiles: { name: string; code: string; message: string }[]
+  scannedFolders?: unknown
+  status?: string
+  message?: string
+}
+
+export async function migrateLocalRawToPrimary(
+  jobId: string,
+): Promise<ApiResp<MigrateLocalRawResult>> {
+  return requestJson(`/api/research/jobs/${encodeURIComponent(jobId)}/migrate-local-raw-to-primary`, {
+    method: 'POST',
+  })
 }
 
 export async function getLocalRawMdContent(

@@ -310,3 +310,47 @@ export async function upsertRawMineArchive(body) {
   })
   return { ok: true, mode: 'created', archive: row }
 }
+
+/** 供本地原矿文件列表做兼容扫描：按 jobId 列出相关档案的 rawFilePath。 */
+export async function listRawMineArchivesByJobId(jobId) {
+  const j = String(jobId || '').trim()
+  if (!j) return []
+  const { items } = await readDoc()
+  const out = []
+  for (const x of items) {
+    if (!x || typeof x !== 'object') continue
+    const jj = String(x?.jobId || '').trim()
+    if (jj !== j) continue
+    out.push(normalizeArchiveRow(x, nowIso()))
+  }
+  return out.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+}
+
+/**
+ * 批量修正 rawFilePath：仅更新某 jobId 下、且 rawFilePath 命中映射表的档案。
+ * @param {string} jobId
+ * @param {Record<string,string>} rawFilePathMap oldRel -> newRel
+ */
+export async function patchRawMineArchiveRawFilePaths(jobId, rawFilePathMap) {
+  const j = String(jobId || '').trim()
+  if (!j) return { ok: false, code: 'invalid_job_id', message: 'jobId 不能为空。' }
+  const map = rawFilePathMap && typeof rawFilePathMap === 'object' ? rawFilePathMap : {}
+  const keys = Object.keys(map)
+  if (keys.length === 0) return { ok: true, updatedCount: 0 }
+  const doc = await readDoc()
+  const t = nowIso()
+  let updatedCount = 0
+  for (let i = 0; i < doc.items.length; i++) {
+    const row = doc.items[i]
+    if (!row || typeof row !== 'object') continue
+    if (String(row?.jobId || '').trim() !== j) continue
+    const cur = String(row?.rawFilePath || '').trim()
+    if (!cur) continue
+    const next = map[cur]
+    if (!next) continue
+    doc.items[i] = { ...row, rawFilePath: next, updatedAt: t }
+    updatedCount += 1
+  }
+  if (updatedCount > 0) await writeDoc(doc)
+  return { ok: true, updatedCount }
+}

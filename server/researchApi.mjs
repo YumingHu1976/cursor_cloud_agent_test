@@ -52,6 +52,8 @@ import {
   createRawMineArchive,
   getRawMineArchiveById,
   listRawMineArchivesMeta,
+  listRawMineArchivesByJobId,
+  patchRawMineArchiveRawFilePaths,
   upsertRawMineArchive,
   updateRawMineArchive,
 } from './rawMineArchivesStore.mjs'
@@ -64,6 +66,7 @@ import {
 } from './researchJobsStore.mjs'
 import { triggerResearchJobOnce } from './researchJobRunner.mjs'
 import { logExecEvent, newExecTraceId } from './execLog.mjs'
+import { constants as FS_CONSTANTS } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1350,51 +1353,155 @@ export function registerResearchRoutes(app) {
       const saveDir = String(localJob.saveDir || '').trim()
       if (!saveDir) return bad(res, 400, 'missing_save_dir', '该任务未返回 saveDir，无法定位本地原矿目录。')
 
-      const relDir = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
-      const absDir = path.join(SERVER_DATA_DIR, relDir)
-      let entries = []
-      try {
-        entries = await fs.readdir(absDir, { withFileTypes: true })
-      } catch (e) {
-        if (e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT') {
-          return ok(res, {
-            jobId,
-            folderPath: relDir.replace(/\\/g, '/'),
-            folderSource: 'story_forge_local',
-            folderIsFallback: false,
-            files: [],
-          })
+      async function listMdFilesInAbsDir(absDir) {
+        try {
+          const entries = await fs.readdir(absDir, { withFileTypes: true })
+          const files = []
+          for (const ent of entries) {
+            if (!ent || ent.isDirectory()) continue
+            const name = String(ent.name || '')
+            if (!name.toLowerCase().endsWith('.md')) continue
+            const abs = path.join(absDir, name)
+            try {
+              const st = await fs.stat(abs)
+              files.push({
+                id: name,
+                name,
+                relativePath: name,
+                size: typeof st.size === 'number' ? st.size : 0,
+                modifiedAt: st.mtime ? new Date(st.mtime).toISOString() : '',
+              })
+            } catch {
+              /* skip unreadable */
+            }
+          }
+          files.sort((a, b) => String(b.modifiedAt).localeCompare(String(a.modifiedAt)))
+          return { ok: true, files }
+        } catch (e) {
+          const code = e && typeof e === 'object' && 'code' in e ? String(e.code) : ''
+          if (code === 'ENOENT') return { ok: true, files: [], missing: true }
+          return { ok: false, error: e }
         }
-        throw e
       }
 
-      const files = []
-      for (const ent of entries) {
-        if (!ent || ent.isDirectory()) continue
-        const name = String(ent.name || '')
-        if (!name.toLowerCase().endsWith('.md')) continue
-        const abs = path.join(absDir, name)
+      async function folderExists(absDir) {
         try {
-          const st = await fs.stat(abs)
-          files.push({
-            id: name,
-            name,
-            relativePath: name,
-            size: typeof st.size === 'number' ? st.size : 0,
-            modifiedAt: st.mtime ? new Date(st.mtime).toISOString() : '',
-          })
-        } catch {
-          /* skip unreadable */
+          const st = await fs.stat(absDir)
+          return Boolean(st && st.isDirectory && st.isDirectory())
+        } catch (e) {
+          const code = e && typeof e === 'object' && 'code' in e ? String(e.code) : ''
+          if (code === 'ENOENT') return false
+          return false
         }
       }
-      files.sort((a, b) => String(b.modifiedAt).localeCompare(String(a.modifiedAt)))
+
+      const debug = {
+        jobId,
+        localJobId: String(localJob.id || '').trim() || jobId,
+        saveDir,
+        openclawJobId: String(localJob.openclawJobId || '').trim() || '',
+      }
+
+      const primaryFolderRel = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
+      const primaryFolderAbs = path.join(SERVER_DATA_DIR, primaryFolderRel)
+      const primaryExists = await folderExists(primaryFolderAbs)
+
+      const scannedFolders = []
+      async function tryFolder(relFolderPath, strategy, isFallback) {
+        const rel = relFolderPath.replace(/\\/g, '/')
+        const abs = path.join(SERVER_DATA_DIR, relFolderPath)
+        const exists = await folderExists(abs)
+        const lr = await listMdFilesInAbsDir(abs)
+        if (!lr.ok) throw lr.error
+        scannedFolders.push({ strategy, folderPath: rel, exists, fileCount: lr.files.length })
+        if (lr.files.length > 0) {
+          return {
+            matched: true,
+            matchedStrategy: strategy,
+            folderPath: rel,
+            folderIsFallback: Boolean(isFallback),
+            files: lr.files,
+          }
+        }
+        return { matched: false }
+      }
+
+      // 1) 主路径：research_projects/<saveDir>/jobs/<jobId>/raw
+      let matched = await tryFolder(primaryFolderRel, 'primary_jobId_raw', false)
+
+      // 2) fallback（仅当主路径 files 为空时）
+      if (!matched.matched) {
+        const ocid = String(localJob.openclawJobId || '').trim()
+        if (ocid) {
+          matched = await tryFolder(
+            path.join('research_projects', saveDir, 'jobs', ocid, 'raw'),
+            'fallback_openclawJobId_raw',
+            true,
+          )
+        }
+      }
+      if (!matched.matched) {
+        matched = await tryFolder(path.join('research_projects', saveDir, 'raw'), 'fallback_saveDir_raw', true)
+      }
+      if (!matched.matched) {
+        const rows = await listRawMineArchivesByJobId(jobId)
+        const uniqDirs = new Set()
+        for (const a of rows) {
+          const p = String(a?.rawFilePath || '').trim()
+          if (!p) continue
+          // rawFilePath 约定相对 server/data；仅允许 research_projects 下的路径进入扫描
+          const norm = p.replace(/\\/g, '/')
+          if (!norm.startsWith('research_projects/')) continue
+          const d = path.posix.dirname(norm)
+          if (d && d !== '.' && d !== '/') uniqDirs.add(d)
+        }
+        for (const d of uniqDirs) {
+          matched = await tryFolder(d.split('/').join(path.sep), 'fallback_archive_rawFilePath', true)
+          if (matched.matched) break
+        }
+      }
+      if (!matched.matched) {
+        // 限定扫描：仅在 research_projects/<saveDir>/jobs/*/raw 下找（最多 50 个 job 目录）
+        const jobsRootRel = path.join('research_projects', saveDir, 'jobs')
+        const jobsRootAbs = path.join(SERVER_DATA_DIR, jobsRootRel)
+        try {
+          const ents = await fs.readdir(jobsRootAbs, { withFileTypes: true })
+          const dirs = ents.filter((x) => x && x.isDirectory()).map((x) => String(x.name || '')).filter(Boolean)
+          const cap = dirs.slice(0, 50)
+          for (const sub of cap) {
+            if (sub === jobId) continue
+            const ocid = String(localJob.openclawJobId || '').trim()
+            if (ocid && sub === ocid) continue
+            matched = await tryFolder(
+              path.join('research_projects', saveDir, 'jobs', sub, 'raw'),
+              'fallback_scanned_candidate',
+              true,
+            )
+            if (matched.matched) break
+          }
+        } catch (e) {
+          const code = e && typeof e === 'object' && 'code' in e ? String(e.code) : ''
+          if (code !== 'ENOENT') throw e
+        }
+      }
+
+      const outFolderPath = matched.matched ? matched.folderPath : primaryFolderRel.replace(/\\/g, '/')
+      const outFiles = matched.matched ? matched.files : []
+      const matchedStrategy = matched.matched ? matched.matchedStrategy : 'primary_jobId_raw'
+      const folderIsFallback = matched.matched ? matched.folderIsFallback : false
+
       return ok(res, {
         jobId,
         saveDir,
-        folderPath: relDir.replace(/\\/g, '/'),
+        folderPath: outFolderPath,
         folderSource: 'story_forge_local',
-        folderIsFallback: false,
-        files,
+        folderIsFallback,
+        matchedStrategy,
+        primaryFolderPath: primaryFolderRel.replace(/\\/g, '/'),
+        primaryExists,
+        scannedFolders,
+        debug,
+        files: outFiles,
       })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -1438,6 +1545,205 @@ export function registerResearchRoutes(app) {
       if (code === 'ENOENT') return bad(res, 404, 'not_found', '未找到该本地原矿文件。')
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_local_raw_md_content_error', msg)
+    }
+  })
+
+  /**
+   * 将“兼容目录（fallback）”中的原矿 .md 复制到标准真源目录，并尽量修正 RawMineArchive.rawFilePath。
+   * - copy 优先，不删除旧文件
+   * - 不覆盖同名文件
+   */
+  app.post('/api/research/jobs/:jobId/migrate-local-raw-to-primary', async (req, res) => {
+    try {
+      const jobId = String(req.params.jobId || '').trim()
+      if (!jobId) return bad(res, 400, 'invalid_params', 'jobId 不能为空。')
+      const localJob = await getLocalResearchJob(jobId)
+      if (!localJob) return bad(res, 404, 'not_found', '未找到该 jobId 对应的任务。')
+      const saveDir = String(localJob.saveDir || '').trim()
+      if (!saveDir) return bad(res, 400, 'missing_save_dir', '该任务未返回 saveDir，无法定位本地原矿目录。')
+
+      // 先复用与 local-raw-md-files 同口径的“匹配策略”：调用一次列表逻辑所用的目录推导顺序（轻量复制一份顺序，避免漂移）
+      const primaryFolderRel = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
+      const primaryFolderPath = primaryFolderRel.replace(/\\/g, '/')
+      const primaryAbs = path.join(SERVER_DATA_DIR, primaryFolderRel)
+      await fs.mkdir(primaryAbs, { recursive: true })
+
+      async function listMdNames(absDir) {
+        try {
+          const ents = await fs.readdir(absDir, { withFileTypes: true })
+          return ents
+            .filter((x) => x && !x.isDirectory())
+            .map((x) => String(x.name || ''))
+            .filter((n) => n.toLowerCase().endsWith('.md'))
+        } catch (e) {
+          const code = e && typeof e === 'object' && 'code' in e ? String(e.code) : ''
+          if (code === 'ENOENT') return []
+          throw e
+        }
+      }
+
+      async function folderHasAnyMd(relFolder) {
+        const abs = path.join(SERVER_DATA_DIR, relFolder)
+        const names = await listMdNames(abs)
+        return { abs, names }
+      }
+
+      const scannedFolders = []
+      async function tryPickSource(relFolder, strategy, isFallback) {
+        const rel = relFolder.replace(/\\/g, '/')
+        const abs = path.join(SERVER_DATA_DIR, relFolder)
+        const names = await listMdNames(abs)
+        scannedFolders.push({ strategy, folderPath: rel, fileCount: names.length })
+        if (names.length > 0) return { matched: true, matchedStrategy: strategy, folderPath: rel, absDir: abs, isFallback }
+        return { matched: false }
+      }
+
+      // 若主路径已有文件，视为无需迁移
+      let picked = await tryPickSource(primaryFolderRel, 'primary_jobId_raw', false)
+      if (picked.matched) {
+        return ok(res, {
+          ok: true,
+          jobId,
+          saveDir,
+          status: 'noop',
+          message: '当前已命中标准真源目录，无需迁移。',
+          matchedStrategyBefore: 'primary_jobId_raw',
+          sourceFolderPath: primaryFolderPath,
+          targetFolderPath: primaryFolderPath,
+          copiedCount: 0,
+          skippedExistingCount: 0,
+          failedCount: 0,
+          updatedArchiveCount: 0,
+          copiedFiles: [],
+          skippedFiles: [],
+          failedFiles: [],
+          scannedFolders,
+        })
+      }
+
+      const ocid = String(localJob.openclawJobId || '').trim()
+      if (!picked.matched && ocid) {
+        picked = await tryPickSource(
+          path.join('research_projects', saveDir, 'jobs', ocid, 'raw'),
+          'fallback_openclawJobId_raw',
+          true,
+        )
+      }
+      if (!picked.matched) {
+        picked = await tryPickSource(path.join('research_projects', saveDir, 'raw'), 'fallback_saveDir_raw', true)
+      }
+      if (!picked.matched) {
+        const rows = await listRawMineArchivesByJobId(jobId)
+        const uniqDirs = new Set()
+        for (const a of rows) {
+          const p = String(a?.rawFilePath || '').trim()
+          if (!p) continue
+          const norm = p.replace(/\\/g, '/')
+          if (!norm.startsWith('research_projects/')) continue
+          const d = path.posix.dirname(norm)
+          if (d && d !== '.' && d !== '/') uniqDirs.add(d)
+        }
+        for (const d of uniqDirs) {
+          picked = await tryPickSource(d.split('/').join(path.sep), 'fallback_archive_rawFilePath', true)
+          if (picked.matched) break
+        }
+      }
+      if (!picked.matched) {
+        // 限定扫描：仅在 research_projects/<saveDir>/jobs/*/raw 下找（最多 50 个 job 目录）
+        const jobsRootRel = path.join('research_projects', saveDir, 'jobs')
+        const jobsRootAbs = path.join(SERVER_DATA_DIR, jobsRootRel)
+        try {
+          const ents = await fs.readdir(jobsRootAbs, { withFileTypes: true })
+          const dirs = ents.filter((x) => x && x.isDirectory()).map((x) => String(x.name || '')).filter(Boolean)
+          const cap = dirs.slice(0, 50)
+          for (const sub of cap) {
+            if (sub === jobId) continue
+            if (ocid && sub === ocid) continue
+            picked = await tryPickSource(
+              path.join('research_projects', saveDir, 'jobs', sub, 'raw'),
+              'fallback_scanned_candidate',
+              true,
+            )
+            if (picked.matched) break
+          }
+        } catch (e) {
+          const code = e && typeof e === 'object' && 'code' in e ? String(e.code) : ''
+          if (code !== 'ENOENT') throw e
+        }
+      }
+
+      if (!picked.matched || !picked.isFallback) {
+        return bad(res, 400, 'no_fallback_source', '未找到可迁移的兼容目录（fallback）；无需迁移或目录为空。', {
+          primaryFolderPath,
+          scannedFolders,
+        })
+      }
+
+      const sourceFolderPath = String(picked.folderPath || '').trim()
+      const sourceAbs = picked.absDir
+      const targetFolderPath = primaryFolderPath
+
+      const names = await listMdNames(sourceAbs)
+      if (names.length === 0) {
+        return bad(res, 400, 'empty_source_folder', '源目录下无 .md 文件，无法迁移。', {
+          sourceFolderPath,
+          primaryFolderPath,
+          matchedStrategyBefore: picked.matchedStrategy,
+          scannedFolders,
+        })
+      }
+
+      const copiedFiles = []
+      const skippedFiles = []
+      const failedFiles = []
+
+      for (const name of names) {
+        const fromAbs = path.join(sourceAbs, name)
+        const toAbs = path.join(primaryAbs, name)
+        try {
+          await fs.copyFile(fromAbs, toAbs, FS_CONSTANTS.COPYFILE_EXCL)
+          copiedFiles.push(name)
+        } catch (e) {
+          const code = e && typeof e === 'object' && 'code' in e ? String(e.code) : ''
+          if (code === 'EEXIST') {
+            skippedFiles.push(name)
+          } else {
+            failedFiles.push({ name, code: code || 'copy_failed', message: e instanceof Error ? e.message : String(e) })
+          }
+        }
+      }
+
+      // 尽量修正 RawMineArchive.rawFilePath：仅更新 jobId 下、且 oldRawFilePath 命中本次迁移文件的条目
+      const map = {}
+      for (const name of copiedFiles) {
+        const oldRel = path.posix.join(sourceFolderPath.replace(/\\/g, '/'), name)
+        const nextRel = path.posix.join(targetFolderPath.replace(/\\/g, '/'), name)
+        if (oldRel.startsWith('research_projects/') && nextRel.startsWith('research_projects/')) {
+          map[oldRel] = nextRel
+        }
+      }
+      const pr = await patchRawMineArchiveRawFilePaths(jobId, map)
+      const updatedArchiveCount = pr.ok ? pr.updatedCount : 0
+
+      return ok(res, {
+        ok: true,
+        jobId,
+        saveDir,
+        sourceFolderPath,
+        targetFolderPath,
+        matchedStrategyBefore: picked.matchedStrategy,
+        copiedCount: copiedFiles.length,
+        skippedExistingCount: skippedFiles.length,
+        failedCount: failedFiles.length,
+        updatedArchiveCount,
+        copiedFiles,
+        skippedFiles,
+        failedFiles,
+        scannedFolders,
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'migrate_local_raw_error', msg)
     }
   })
 

@@ -111,7 +111,7 @@ export default function App() {
           {
             id: 'research',
             label: '定时研究',
-            description: '主实验入口：选任务 → runs / 远端原矿 / 归档与候选（Cron 控制面 v1）',
+            description: '主实验入口：选任务 → runs / 原矿文件（本地真源）/ 归档与候选（Admin 仅调试入口）',
           },
           {
             id: 'miningPresets',

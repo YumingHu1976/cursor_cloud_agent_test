@@ -59,6 +59,7 @@ import {
   listJobs,
   listMiningPresets,
   listLocalRawMdFiles,
+  migrateLocalRawToPrimary,
   listRemoteRawMdFiles,
   listResearchPresets,
   listRuns,
@@ -96,9 +97,9 @@ const CDS_SCHEMA_LS_PREFIX = 'storyforge.lab.contentDimensionSchemaKey.byJob.'
 const REFINEMENT_PROFILE_LS_PREFIX = 'storyforge.lab.miningPromptRefinementProfileKey.byJob.'
 const MINING_PROMPT_CANDIDATE_LS_PREFIX = 'storyforge.lab.miningPromptCandidateKey.byJob.'
 
-/** 远端原矿勾选 + 语料勾选合计上限（与 server/researchApi.mjs 一致） */
+/** 调试源（OpenClaw Admin 原矿）勾选 + 语料勾选合计上限（与 server/researchApi.mjs 一致） */
 const SMELT_COMBINED_MAX_FILES = 20
-const SMELT_PICK_LIMIT_HINT = `远端原矿与语料文件合计最多 ${SMELT_COMBINED_MAX_FILES} 条。`
+const SMELT_PICK_LIMIT_HINT = `OpenClaw 调试原矿与语料文件合计最多 ${SMELT_COMBINED_MAX_FILES} 条。`
 
 function runContentCacheKey(jobId: string, runId: string) {
   return `${jobId}::${runId}`
@@ -238,7 +239,7 @@ export function ResearchJobsPage(props: {
     [items, selectedId],
   )
 
-  /** 远端原矿 / 预览等异步完成时对照：丢弃切换任务后迟到的响应，避免串任务 UI */
+  /** 原矿/预览等异步完成时对照：丢弃切换任务后迟到的响应，避免串任务 UI */
   const selectedIdRef = useRef(selectedId)
   selectedIdRef.current = selectedId
 
@@ -257,7 +258,7 @@ export function ResearchJobsPage(props: {
   } | null>(null)
   const [rawArchiveBusy, setRawArchiveBusy] = useState(false)
 
-  /** 远端原矿（OpenClaw Admin 磁盘）浏览：仅内存状态，不做熔炼持久化 */
+  /** OpenClaw Admin 原矿浏览（调试）：仅内存状态，不做熔炼持久化 */
   const [remoteRawOpen, setRemoteRawOpen] = useState(false)
   const [remoteRawLoading, setRemoteRawLoading] = useState(false)
   const [remoteRawErr, setRemoteRawErr] = useState('')
@@ -314,6 +315,9 @@ export function ResearchJobsPage(props: {
   const [remotePreviewPayload, setRemotePreviewPayload] = useState<RemoteRawMdContentPayload | null>(null)
   const [remoteMdView, setRemoteMdView] = useState<RunBodyView>('render')
   const [rawMineSource, setRawMineSource] = useState<'local' | 'admin'>('local')
+  /** 原矿真源自动刷新窗口：用于 ingest 异步落盘后自动可见（无需用户“恢复/刷新”） */
+  const [rawMineAutoRefreshUntilMs, setRawMineAutoRefreshUntilMs] = useState<number>(0)
+  const [rawMineMigrateBusy, setRawMineMigrateBusy] = useState(false)
 
   const [miningPresetsAll, setMiningPresetsAll] = useState<MiningPreset[]>([])
   const [miningPresetsListLoadOk, setMiningPresetsListLoadOk] = useState(false)
@@ -766,6 +770,25 @@ export function ResearchJobsPage(props: {
     setFilePickLimitErr('')
   }, [selectedId])
 
+  async function refreshRawMineList(jobId: string) {
+    setRemoteRawLoading(true)
+    setRemoteRawErr('')
+    const src = rawMineSource
+    try {
+      const r = src === 'admin' ? await listRemoteRawMdFiles(jobId) : await listLocalRawMdFiles(jobId)
+      if (selectedIdRef.current !== jobId) return
+      if (!r.ok) {
+        setRemoteRawErr(`${r.error.code}: ${r.error.message}`)
+        setRemoteRawList(null)
+        return
+      }
+      setRemoteRawList(r.data as RemoteRawMdListPayload)
+      setRemoteRawErr('')
+    } finally {
+      if (selectedIdRef.current === jobId) setRemoteRawLoading(false)
+    }
+  }
+
   useEffect(() => {
     if (!remoteRawOpen || !selected) {
       if (!remoteRawOpen) {
@@ -775,25 +798,36 @@ export function ResearchJobsPage(props: {
     }
     const jobId = selected.id
     let cancelled = false
-    setRemoteRawLoading(true)
-    setRemoteRawErr('')
     void (async () => {
-      const r = rawMineSource === 'admin' ? await listRemoteRawMdFiles(jobId) : await listLocalRawMdFiles(jobId)
+      await refreshRawMineList(jobId)
       if (cancelled) return
       if (selectedIdRef.current !== jobId) return
-      setRemoteRawLoading(false)
-      if (!r.ok) {
-        setRemoteRawErr(`${r.error.code}: ${r.error.message}`)
-        setRemoteRawList(null)
-        return
-      }
-      setRemoteRawList(r.data as RemoteRawMdListPayload)
-      setRemoteRawErr('')
     })()
     return () => {
       cancelled = true
     }
   }, [remoteRawOpen, selected?.id, rawMineSource])
+
+  useEffect(() => {
+    if (!remoteRawOpen || !selected) return
+    if (rawMineSource !== 'local') return
+    const jobId = selected.id
+    const until = rawMineAutoRefreshUntilMs
+    if (!until || Date.now() > until) return
+    let cancelled = false
+    const timer = window.setInterval(() => {
+      if (cancelled) return
+      if (selectedIdRef.current !== jobId) return
+      if (!remoteRawOpen) return
+      if (rawMineSource !== 'local') return
+      if (Date.now() > until) return
+      void refreshRawMineList(jobId)
+    }, 5000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [remoteRawOpen, selected?.id, rawMineSource, rawMineAutoRefreshUntilMs])
 
   useEffect(() => {
     if (!runsSorted.length) {
@@ -1316,7 +1350,7 @@ export function ResearchJobsPage(props: {
     try {
       const r = await patchJob(selected.id, { saveDir: next })
       if (!r.ok) return setErr(`更新保存目录失败：${r.error.code}: ${r.error.message}`)
-      setNote('已更新保存目录（saveDir）；远端目录以 OpenClaw Admin 解析为准。')
+      setNote('已更新保存目录（saveDir）；执行层目录由 OpenClaw Admin 解析为安全路径。')
       await refresh()
     } finally {
       setSaveDirBusy(false)
@@ -1353,6 +1387,11 @@ export function ResearchJobsPage(props: {
           : `调用已返回（${bits.join(' · ')}）。约 1.5 秒后仍会尝试刷新 runs；若仍无新 run 请点「刷新 runs」。`,
       )
       await refresh()
+      // 原矿主链路为 OpenClaw push → ingest 异步落盘；为避免用户误解为“需要手动恢复/刷新”，开启一段短期自动刷新窗口
+      if (remoteRawOpen && rawMineSource === 'local') {
+        setRawMineAutoRefreshUntilMs(Date.now() + 2 * 60_000)
+        void refreshRawMineList(job.id)
+      }
       window.setTimeout(() => {
         void (async () => {
           await refreshRuns(job.id)
@@ -1508,7 +1547,7 @@ export function ResearchJobsPage(props: {
         <p className="mt-1 text-[11px] text-white/45">按编号在屏幕上从上到下完成即可；右侧 runs 与正文区在选中任务后出现。</p>
         <div className="mt-3 rounded-lg border border-amber-500/25 bg-amber-500/[0.08] px-3 py-2 text-[11px] leading-relaxed text-amber-50/90">
           <span className="font-semibold text-amber-100/95">原矿熔炼（显式三步）：</span>
-          在下方「原矿 / 熔炼」区勾选<strong className="text-white/85"> 远端原矿 </strong>和/或通过
+          在下方「原矿 / 熔炼」区勾选<strong className="text-white/85"> 原矿文件（默认：本地真源） </strong>和/或通过
           <strong className="text-white/85"> 语料来源（CorpusSource）检索 </strong>
           勾选本地语料文件，再选择当前使用的<strong className="text-white/90"> 已发布内容维度 Schema</strong>
           （扫描角度与引导问题）与<strong className="text-white/90"> 已发布熔炼 Prompt</strong>
@@ -1545,10 +1584,10 @@ export function ResearchJobsPage(props: {
               <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-cyan-500/25 text-[10px] text-cyan-50">
                 3
               </span>
-              远端原矿
+              原矿文件
             </div>
             <p className="mt-1.5 text-[11px] leading-relaxed text-cyan-100/65">
-              点上方「<strong className="text-cyan-50">第 2 步 · 查看远端原矿</strong>」→ 列目录、读 md（Admin 真源）。
+              点上方「<strong className="text-cyan-50">查看原矿文件</strong>」→ 默认读取本地真源目录；如需对账可切换到「调试（OpenClaw Admin）」。
             </p>
           </li>
           <li className="rounded-lg border border-white/10 bg-black/30 p-3">
@@ -1966,7 +2005,7 @@ export function ResearchJobsPage(props: {
                     保存目录（saveDir）
                   </div>
                   <p className="mt-1 text-[11px] leading-relaxed text-white/45">
-                    远端原矿目录分组标识，由 OpenClaw Admin 解析为安全路径；勿填绝对路径。旧任务若为空，可在此补全后保存。
+                    原矿目录分组标识（saveDir），由 OpenClaw Admin 在执行层解析为安全路径；勿填绝对路径。旧任务若为空，可在此补全后保存。
                   </p>
                   <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end">
                     <label className="min-w-0 flex-1 space-y-1">
@@ -2225,26 +2264,7 @@ export function ResearchJobsPage(props: {
                       onClick={() => {
                         if (!selected) return
                         const jobId = selected.id
-                        setRemoteRawLoading(true)
-                        setRemoteRawErr('')
-                        void (async () => {
-                          try {
-                            const r =
-                              rawMineSource === 'admin'
-                                ? await listRemoteRawMdFiles(jobId)
-                                : await listLocalRawMdFiles(jobId)
-                            if (selectedIdRef.current !== jobId) return
-                            if (!r.ok) {
-                              setRemoteRawErr(`${r.error.code}: ${r.error.message}`)
-                              setRemoteRawList(null)
-                              return
-                            }
-                            setRemoteRawList(r.data as RemoteRawMdListPayload)
-                            setRemoteRawErr('')
-                          } finally {
-                            if (selectedIdRef.current === jobId) setRemoteRawLoading(false)
-                          }
-                        })()
+                        void refreshRawMineList(jobId)
                       }}
                       disabled={remoteRawLoading}
                     >
@@ -2257,6 +2277,11 @@ export function ResearchJobsPage(props: {
                       ? '默认读取 story-forge-lab 已落盘的项目原矿文件（OpenClaw push → ingest → 落盘）。'
                       : '调试入口：读取 OpenClaw Admin 目录（旧链路），仅用于对账。'}
                   </p>
+                  {remoteRawListMatchesJob && typeof remoteRawList?.folderPath === 'string' && remoteRawList.folderPath.trim() ? (
+                    <div className="mt-1 font-mono text-[10px] text-white/40">
+                      folderPath: {String(remoteRawList.folderPath)}
+                    </div>
+                  ) : null}
                   {remoteRawListMatchesJob &&
                   typeof remoteRawList?.folderSource === 'string' &&
                   remoteRawList.folderSource.trim() ? (
@@ -2266,7 +2291,52 @@ export function ResearchJobsPage(props: {
                   ) : null}
                   {remoteRawListMatchesJob && remoteRawList?.folderIsFallback === true ? (
                     <div className="mt-1 rounded border border-amber-400/20 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-100/90">
-                      目录来源为推导值（fallback）
+                      当前文件来自兼容目录（非标准真源目录），建议后续迁移到真源目录。
+                    </div>
+                  ) : null}
+                  {rawMineSource === 'local' &&
+                  remoteRawListMatchesJob &&
+                  remoteRawList?.folderIsFallback === true &&
+                  remoteFilesFromPayload(remoteRawList).length > 0 ? (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/20 bg-amber-500/10 px-3 py-2">
+                      <div className="text-[11px] text-amber-50/90">
+                        建议将兼容目录中的原矿复制回标准真源目录，避免后续路径漂移。
+                      </div>
+                      <button
+                        type="button"
+                        className="rounded-md border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-50 hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-60"
+                        disabled={rawMineMigrateBusy || remoteRawLoading || !selected}
+                        onClick={() => {
+                          if (!selected) return
+                          const jobId = selected.id
+                          setErr('')
+                          setNote('')
+                          setRawMineMigrateBusy(true)
+                          void (async () => {
+                            try {
+                              const r = await migrateLocalRawToPrimary(jobId)
+                              if (!r.ok) {
+                                setErr(`迁移失败：${r.error.code}: ${r.error.message}`)
+                                return
+                              }
+                              const d = r.data
+                              if (d.status === 'noop') {
+                                setNote(d.message || '无需迁移。')
+                              } else {
+                                setNote(
+                                  `迁移完成：已复制 ${d.copiedCount} 个，跳过同名 ${d.skippedExistingCount} 个，失败 ${d.failedCount} 个；已更新档案 ${d.updatedArchiveCount} 条。`,
+                                )
+                              }
+                              // 迁移后立即刷新：期望回到 primary_jobId_raw
+                              await refreshRawMineList(jobId)
+                            } finally {
+                              setRawMineMigrateBusy(false)
+                            }
+                          })()
+                        }}
+                      >
+                        {rawMineMigrateBusy ? '迁移中…' : '迁移到真源目录'}
+                      </button>
                     </div>
                   ) : null}
                   {remoteRawLoading && <div className="mt-3 text-sm text-white/55">加载文件列表中…</div>}
@@ -2313,7 +2383,62 @@ export function ResearchJobsPage(props: {
                         </div>
                         <div className="max-h-[min(52vh,520px)] space-y-1 overflow-y-auto rounded-lg border border-white/10 bg-black/25 p-2">
                           {remoteFilesFromPayload(remoteRawList).length === 0 ? (
-                            <div className="p-3 text-sm text-white/50">当前目录下暂无 .md 文件。</div>
+                            <div className="p-3 text-sm text-white/50">
+                              当前目录下暂无 .md 文件。
+                              {rawMineSource === 'local' ? (
+                                <div className="mt-2 rounded-md border border-white/10 bg-black/20 p-2 text-[11px] text-white/55">
+                                  <div className="font-semibold text-white/70">对账信息（本地真源扫描）</div>
+                                  <div className="mt-1 font-mono text-[10px] text-white/45">
+                                    jobId={selected.id} saveDir={selected.saveDir || '—'} openclawJobId=
+                                    {selected.openclawJobId || '—'}
+                                  </div>
+                                  {'primaryFolderPath' in remoteRawList && (remoteRawList as any).primaryFolderPath ? (
+                                    <div className="mt-1 font-mono text-[10px] text-white/40">
+                                      primaryFolderPath: {(remoteRawList as any).primaryFolderPath}
+                                      {'primaryExists' in remoteRawList ? (
+                                        <span className="ml-2 text-white/35">
+                                          exists={String((remoteRawList as any).primaryExists)}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  ) : null}
+                                  {'matchedStrategy' in remoteRawList && (remoteRawList as any).matchedStrategy ? (
+                                    <div className="mt-1 font-mono text-[10px] text-white/40">
+                                      matchedStrategy: {(remoteRawList as any).matchedStrategy}
+                                      <span className="ml-2 text-white/35">
+                                        fallback={String((remoteRawList as any).folderIsFallback === true)}
+                                      </span>
+                                    </div>
+                                  ) : null}
+                                  {'scannedFolders' in remoteRawList &&
+                                  Array.isArray((remoteRawList as any).scannedFolders) ? (
+                                    <details className="mt-2">
+                                      <summary className="cursor-pointer select-none text-[11px] text-white/60">
+                                        scannedFolders（{(remoteRawList as any).scannedFolders.length}）
+                                      </summary>
+                                      <div className="mt-1 space-y-1 font-mono text-[10px] text-white/40">
+                                        {(remoteRawList as any).scannedFolders
+                                          .slice(0, 12)
+                                          .map((x: any, i: number) => (
+                                            <div key={`${i}:${x?.folderPath || ''}`}>
+                                              {String(x?.strategy || 'scan')} · {String(x?.folderPath || '')} · exists=
+                                              {String(Boolean(x?.exists))} · files={String(x?.fileCount ?? '')}
+                                            </div>
+                                          ))}
+                                        {(remoteRawList as any).scannedFolders.length > 12 ? (
+                                          <div>…（已截断）</div>
+                                        ) : null}
+                                      </div>
+                                    </details>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                              {rawMineSource === 'admin' ? (
+                                <div className="mt-2 text-[11px] text-white/50">
+                                  OpenClaw 调试入口当前目录下暂无可读文件。
+                                </div>
+                              ) : null}
+                            </div>
                           ) : (
                             remoteFilesFromPayload(remoteRawList).map((f) => {
                               const active = remotePreviewId === f.id

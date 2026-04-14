@@ -608,7 +608,7 @@ export function AssetsOverviewPage(props: {
             空」等。
           </li>
           <li>
-            <strong className="text-white/80">外部真源</strong>：定时研究任务由 OpenClaw Admin 持有；运行态见上方条带。
+            <strong className="text-white/80">执行器（调试）</strong>：OpenClaw 仅负责执行与调试读取；任务/调度/原矿真源在 story-forge-lab。
           </li>
         </ul>
       </section>

@@ -41,18 +41,18 @@ export function AssetRelationshipChains() {
 
         <ChainCard
           title="C. 研究真源链"
-          closure="挖矿模板在服务端；任务/run 在 Admin；原矿与候选均为手动（不自动）"
+          closure="任务/调度/原矿在本地；OpenClaw 仅执行；候选仍为手动（不自动）"
           tone="partial"
           lines={[
             'MiningPreset（内置 researchPresets.mjs + server/data/miningPresets.json 合并）',
-            '→ 定时研究：presetKey 创建任务；后端展开 prompt 为 message → OpenClaw Admin 执行',
-            '→ ResearchJob / runs（OpenClaw Admin / Cron）',
-            '→ 远端原矿（Admin 目录 md）+ ContentDimensionSchema + SmeltPromptProfile：勾选原矿后选择已发布内容维度 schema（扫描坐标系）与已发布熔炼配方，再「开始熔矿」「生成熔炼草案」；结果带 schema / 配方元数据及轻量快照（当次响应，非 SmeltBatch 持久化）',
-            '→ RawMineArchive（server/data/rawMineArchives.json）：用户在「定时研究」页手动「归档为原矿」；Markdown 真源 + 派生 JSON',
+            '→ 定时研究：story-forge-lab 保存任务与 schedule；到点触发 OpenClaw 执行',
+            '→ 执行完成：OpenClaw push → ingest → 本地原矿 .md 落盘（真源）',
+            '→ 原矿文件（本地 md）+ ContentDimensionSchema + SmeltPromptProfile：勾选原矿后选择已发布 schema 与已发布熔炼配方，再「开始熔矿」「生成熔炼草案」',
+            '→ RawMineArchive（server/data/rawMineArchives.json）：真身 Markdown + 派生 JSON（由 ingest/upsert 保持一致）',
             '→ 候选：ResearchTopicCandidateDraft / RuleCandidateDraft / TemplateCandidateDraft（仍手动写入，比原矿更下游）',
             '→ 证据：原矿含 job/run；候选另含 envelope + job/run id（均非自动）',
           ]}
-          foot="明确：MiningPreset 不是 PromptTemplate；ContentDimensionSchema 是内容分析坐标资产（非 Prompt）；SmeltPromptProfile 是熔炼工艺资产（非挖矿 prompt）；RawMineArchive 不是候选；不做 cron 完成后自动归档或自动写入候选；OpenClaw 仍为任务/run 真源。"
+          foot="明确：MiningPreset 不是 PromptTemplate；ContentDimensionSchema 是内容分析坐标资产；SmeltPromptProfile 是熔炼工艺资产；不做自动写入候选；OpenClaw 不再是任务/调度真源。"
         />
 
         <ChainCard
