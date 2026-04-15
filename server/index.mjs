@@ -105,7 +105,20 @@ app.post('/api/llm/chat', async (req, res) => {
 // Mining（OpenClaw 挖矿闭环）v0.1
 // -----------------------------------------------------------------------------
 
-const port = Number(process.env.STORYFORGE_SERVER_PORT || 8787)
+function resolveListenHost(env) {
+  const raw = String(env.STORYFORGE_SERVER_HOST || env.HOST || '').trim()
+  return raw || '0.0.0.0'
+}
+
+function resolveListenPort(env) {
+  const raw = String(env.PORT || env.STORYFORGE_SERVER_PORT || '').trim()
+  const n = raw ? Number(raw) : NaN
+  if (Number.isFinite(n) && n > 0 && n < 65536) return n
+  return 8787
+}
+
+const host = resolveListenHost(process.env)
+const port = resolveListenPort(process.env)
 const miningStoragePath = String(
   process.env.MINING_STORAGE_PATH || './.data/mining-store.v0.1.json',
 ).trim()
@@ -303,9 +316,9 @@ app.get(/.*/, (_req, res) => {
 })
 
 const server = http.createServer(app)
-server.listen(port, '0.0.0.0', () => {
+server.listen(port, host, () => {
   // eslint-disable-next-line no-console
-  console.log(`[storyforge] server listening on http://0.0.0.0:${port}`)
+  console.log(`[storyforge] server listening on http://${host}:${port}`)
   // eslint-disable-next-line no-console
   console.log(`[storyforge] mining store path: ${miningStore.filePath}`)
 })
