@@ -1589,6 +1589,10 @@ export function registerResearchRoutes(app) {
       const scheduleValue = typeof patch.scheduleValue === 'string' ? String(patch.scheduleValue).trim() : undefined
       const name = typeof patch.name === 'string' ? String(patch.name).trim() : undefined
       const timezone = typeof patch.timezone === 'string' ? String(patch.timezone).trim() : undefined
+      const openclawJobId =
+        Object.prototype.hasOwnProperty.call(patch, 'openclawJobId') && typeof patch.openclawJobId === 'string'
+          ? String(patch.openclawJobId).trim()
+          : undefined
 
       let saveDirOut
       if (Object.prototype.hasOwnProperty.call(patch, 'saveDir')) {
@@ -1606,6 +1610,7 @@ export function registerResearchRoutes(app) {
         ...(scheduleValue ? { scheduleValue } : {}),
         ...(timezone ? { timezone } : {}),
         ...(saveDirOut !== undefined ? { saveDir: saveDirOut } : {}),
+        ...(openclawJobId !== undefined ? { openclawJobId } : {}),
       })
       if (!r.ok) return bad(res, r.code === 'not_found' ? 404 : 400, r.code, r.message)
       return ok(res, { job: r.job })
