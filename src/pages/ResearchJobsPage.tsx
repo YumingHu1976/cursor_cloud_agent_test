@@ -1226,14 +1226,28 @@ export function ResearchJobsPage(props: {
       const r = await listRuns(jobId, 10)
       if (!r.ok) {
         setErr(`刷新 runs 失败：${r.error.code}: ${r.error.message}`)
-        setRunsNote('')
+        const detail =
+          r.error.details && typeof r.error.details === 'object'
+            ? JSON.stringify(r.error.details).slice(0, 280)
+            : ''
+        setRunsNote(
+          detail
+            ? `无法从 OpenClaw Admin 拉取 runs：${r.error.code}。${detail}`
+            : `无法从 OpenClaw Admin 拉取 runs：${r.error.code}。`,
+        )
         return
       }
       setErr('')
       const raw = (r.data as { runs?: unknown[] })?.runs
       const arr = Array.isArray(raw) ? raw : []
       setRuns(arr.map((row) => mapAdminRunRow(row)))
-      setRunsNote('')
+      if (arr.length === 0) {
+        setRunsNote(
+          'OpenClaw 返回 0 条 runs：该执行层 job 尚无历史 run，或触发从未成功（与下方「本机原矿」不是同一数据源）。',
+        )
+      } else {
+        setRunsNote('')
+      }
     } finally {
       setRunsLoading(false)
     }
@@ -3994,6 +4008,10 @@ export function ResearchJobsPage(props: {
                   <div>
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-white/40">第 1 步</div>
                     <div className="text-sm font-semibold text-white/90">最近 runs（最多 10 条）</div>
+                    <p className="mt-1 max-w-xl text-[11px] leading-relaxed text-white/45">
+                      此处列表来自 <strong className="text-white/55">OpenClaw Admin</strong> 的执行记录，不是本机磁盘扫描；本页下方的「原矿文件」才是本地{' '}
+                      <code className="text-white/50">raw/</code> 目录。
+                    </p>
                   </div>
                   <button
                     type="button"
@@ -4004,7 +4022,9 @@ export function ResearchJobsPage(props: {
                     刷新 runs
                   </button>
                 </div>
-                {runsNote && <div className="mt-2 text-xs text-white/60">{runsNote}</div>}
+                {runsNote && runs.length > 0 && (
+                  <div className="mt-2 text-xs text-white/60">{runsNote}</div>
+                )}
 
                 <div className="mt-4 rounded-lg border border-white/10 bg-black/25 p-3">
                   <p className="text-[11px] leading-relaxed text-white/45">
@@ -4022,9 +4042,9 @@ export function ResearchJobsPage(props: {
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-white/40">提示</div>
                     <div className="mt-0.5 text-xs font-semibold text-white/75">原矿不需要手动归档</div>
                     <p className="mt-1 text-[11px] leading-relaxed text-white/50">
-                      OpenClaw 执行完成后会自动 push 回本服务，并直接写入该任务的原矿文件夹：
-                      <code className="ml-1 text-white/55">research_projects/&lt;saveDir&gt;/jobs/&lt;jobId&gt;/raw/</code>
-                      。本页「原矿文件」列表只读取该文件夹，可直接多选用于熔炼；不满意可删除文件。
+                      OpenClaw 执行完成后会自动 push 回本服务，并写入主路径{' '}
+                      <code className="text-white/55">research_projects/&lt;saveDir&gt;/raw/</code>
+                      。「原矿文件」列表会合并显示该路径与历史兼容目录（若有），可直接多选用于熔炼；不满意可删除文件。
                     </p>
                   </div>
 
@@ -4109,7 +4129,14 @@ export function ResearchJobsPage(props: {
                     )}
                     {!runsLoading && runs.length === 0 && (
                       <div className="rounded-md border border-dashed border-white/10 bg-black/20 p-4 text-sm text-white/60">
-                        暂无可展示的 runs（或 OpenClaw 输出暂不可结构化解析）。
+                        <div>暂无可展示的 runs。</div>
+                        {runsNote ? (
+                          <div className="mt-2 text-xs leading-relaxed text-amber-200/80">{runsNote}</div>
+                        ) : (
+                          <div className="mt-2 text-xs text-white/45">
+                            若本机已有原矿文件但此处为空，多半是 Admin 侧尚无 run 记录；请看下方「原矿文件」或检查触发是否成功。
+                          </div>
+                        )}
                       </div>
                     )}
                     {runsSorted.map((r, idx) => (

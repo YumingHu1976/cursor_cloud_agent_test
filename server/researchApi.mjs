@@ -173,19 +173,22 @@ function readBearerToken(req) {
 
 /**
  * 本地原矿兼容目录（与 migrate-local-raw-to-primary 一致）。
- * 历史文件可能落在 openclawJobId 目录或 saveDir/raw，仅扫标准路径会导致列表“全空”。
+ * 真源：research_projects/<saveDir>/raw；历史可能仍在 jobs/<jobId>/raw 等子目录。
  */
 function buildLocalRawFolderStrategies(saveDir, jobId, openclawJobId) {
-  const primaryFolderRel = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
+  const flatRaw = path.join('research_projects', saveDir, 'raw')
+  const legacyJob = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
   const ocid = String(openclawJobId || '').trim()
-  const strategies = [{ key: 'primary_jobId_raw', rel: primaryFolderRel }]
+  const strategies = [
+    { key: 'primary_saveDir_raw', rel: flatRaw },
+    { key: 'legacy_jobs_jobId_raw', rel: legacyJob },
+  ]
   if (ocid && ocid !== jobId) {
     strategies.push({
-      key: 'fallback_openclawJobId_raw',
+      key: 'legacy_jobs_openclawJobId_raw',
       rel: path.join('research_projects', saveDir, 'jobs', ocid, 'raw'),
     })
   }
-  strategies.push({ key: 'fallback_saveDir_raw', rel: path.join('research_projects', saveDir, 'raw') })
   return strategies
 }
 
@@ -1103,7 +1106,7 @@ export function registerResearchRoutes(app) {
 
   /**
    * OpenClaw push：任务完成后将最终 markdown 主动推送到 Story Forge（本服务）。
-   * - Story Forge 根据 jobId 回查任务 saveDir，并按 saveDir+jobId 落盘为本地 .md 真身
+   * - Story Forge 根据 jobId 回查任务 saveDir，落盘到 research_projects/<saveDir>/raw/
    * - 同时 upsert RawMineArchive 记录，保证“真身文件”与“档案记录”一致
    */
   app.post('/api/research/jobs/:jobId/ingest-raw-mine', async (req, res) => {
@@ -1243,6 +1246,7 @@ export function registerResearchRoutes(app) {
         serverDataDir: SERVER_DATA_DIR,
         jobId,
         saveDir,
+        jobName: String(localJob.name || '').trim(),
         runId,
         presetKey,
         title,
@@ -1707,7 +1711,7 @@ export function registerResearchRoutes(app) {
   })
 
   /**
-   * 本地原矿 md 列表（Story Forge 真源）：列出 server/data/research_projects/<saveDir>/jobs/<jobId>/raw/*.md
+   * 本地原矿 md 列表（Story Forge 真源）：合并 server/data/research_projects/<saveDir>/raw 与历史兼容目录
    * 返回结构尽量与 remote-raw-md-files 对齐，便于前端最小切换。
    */
   app.get('/api/research/jobs/:jobId/local-raw-md-files', async (req, res) => {
@@ -1770,13 +1774,12 @@ export function registerResearchRoutes(app) {
         openclawJobId: String(localJob.openclawJobId || '').trim() || '',
       }
 
-      const primaryFolderRel = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
+      const primaryFolderRel = path.join('research_projects', saveDir, 'raw')
       const primaryFolderAbs = path.join(SERVER_DATA_DIR, primaryFolderRel)
       const primaryExists = await folderExists(primaryFolderAbs)
 
       /**
-       * 与 migrate-local-raw-to-primary 一致的兼容目录：历史上原矿可能落在 openclawJobId 目录或 saveDir/raw。
-       * 列表合并：同名文件优先保留「标准真源目录」中的条目。
+       * 与 migrate-local-raw-to-primary 一致的兼容目录；列表合并时同名优先保留真源目录（saveDir/raw）。
        */
       const folderStrategies = buildLocalRawFolderStrategies(saveDir, jobId, localJob.openclawJobId)
 
@@ -1808,7 +1811,7 @@ export function registerResearchRoutes(app) {
         String(b.modifiedAt).localeCompare(String(a.modifiedAt)),
       )
       const outFolderPath = primaryFolderRel.replace(/\\/g, '/')
-      const legacyCount = outFiles.filter((f) => f.sourceStrategy && f.sourceStrategy !== 'primary_jobId_raw').length
+      const legacyCount = outFiles.filter((f) => f.sourceStrategy && f.sourceStrategy !== 'primary_saveDir_raw').length
 
       return ok(res, {
         jobId,
@@ -1816,7 +1819,7 @@ export function registerResearchRoutes(app) {
         folderPath: outFolderPath,
         folderSource: 'story_forge_local',
         folderIsFallback: false,
-        matchedStrategy: legacyCount > 0 ? 'merged_primary_and_legacy' : 'primary_jobId_raw',
+        matchedStrategy: legacyCount > 0 ? 'merged_primary_and_legacy' : 'primary_saveDir_raw',
         primaryFolderPath: primaryFolderRel.replace(/\\/g, '/'),
         primaryExists,
         scannedSources,
@@ -1916,8 +1919,8 @@ export function registerResearchRoutes(app) {
       const saveDir = String(localJob.saveDir || '').trim()
       if (!saveDir) return bad(res, 400, 'missing_save_dir', '该任务未返回 saveDir，无法定位本地原矿目录。')
 
-      // 先复用与 local-raw-md-files 同口径的“匹配策略”：调用一次列表逻辑所用的目录推导顺序（轻量复制一份顺序，避免漂移）
-      const primaryFolderRel = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
+      // 真源目录：saveDir/raw（与 ingest、列表 API 一致）
+      const primaryFolderRel = path.join('research_projects', saveDir, 'raw')
       const primaryFolderPath = primaryFolderRel.replace(/\\/g, '/')
       const primaryAbs = path.join(SERVER_DATA_DIR, primaryFolderRel)
       await fs.mkdir(primaryAbs, { recursive: true })
@@ -1952,8 +1955,8 @@ export function registerResearchRoutes(app) {
         return { matched: false }
       }
 
-      // 若主路径已有文件，视为无需迁移
-      let picked = await tryPickSource(primaryFolderRel, 'primary_jobId_raw', false)
+      // 若真源目录已有文件，视为无需迁移
+      let picked = await tryPickSource(primaryFolderRel, 'primary_saveDir_raw', false)
       if (picked.matched) {
         return ok(res, {
           ok: true,
@@ -1961,7 +1964,7 @@ export function registerResearchRoutes(app) {
           saveDir,
           status: 'noop',
           message: '当前已命中标准真源目录，无需迁移。',
-          matchedStrategyBefore: 'primary_jobId_raw',
+          matchedStrategyBefore: 'primary_saveDir_raw',
           sourceFolderPath: primaryFolderPath,
           targetFolderPath: primaryFolderPath,
           copiedCount: 0,
@@ -1976,15 +1979,19 @@ export function registerResearchRoutes(app) {
       }
 
       const ocid = String(localJob.openclawJobId || '').trim()
-      if (!picked.matched && ocid) {
+      if (!picked.matched) {
         picked = await tryPickSource(
-          path.join('research_projects', saveDir, 'jobs', ocid, 'raw'),
-          'fallback_openclawJobId_raw',
+          path.join('research_projects', saveDir, 'jobs', jobId, 'raw'),
+          'legacy_jobs_jobId_raw',
           true,
         )
       }
-      if (!picked.matched) {
-        picked = await tryPickSource(path.join('research_projects', saveDir, 'raw'), 'fallback_saveDir_raw', true)
+      if (!picked.matched && ocid) {
+        picked = await tryPickSource(
+          path.join('research_projects', saveDir, 'jobs', ocid, 'raw'),
+          'legacy_jobs_openclawJobId_raw',
+          true,
+        )
       }
       if (!picked.matched) {
         const rows = await listRawMineArchivesByJobId(jobId)
