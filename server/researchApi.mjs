@@ -171,6 +171,53 @@ function readBearerToken(req) {
   return m ? String(m[1] || '').trim() : ''
 }
 
+/**
+ * 本地原矿兼容目录（与 migrate-local-raw-to-primary 一致）。
+ * 历史文件可能落在 openclawJobId 目录或 saveDir/raw，仅扫标准路径会导致列表“全空”。
+ */
+function buildLocalRawFolderStrategies(saveDir, jobId, openclawJobId) {
+  const primaryFolderRel = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
+  const ocid = String(openclawJobId || '').trim()
+  const strategies = [{ key: 'primary_jobId_raw', rel: primaryFolderRel }]
+  if (ocid && ocid !== jobId) {
+    strategies.push({
+      key: 'fallback_openclawJobId_raw',
+      rel: path.join('research_projects', saveDir, 'jobs', ocid, 'raw'),
+    })
+  }
+  strategies.push({ key: 'fallback_saveDir_raw', rel: path.join('research_projects', saveDir, 'raw') })
+  return strategies
+}
+
+async function resolveLocalRawMdAbsFile(p) {
+  const serverDataDir = String(p?.serverDataDir || '')
+  const saveDir = String(p?.saveDir || '').trim()
+  const jobId = String(p?.jobId || '').trim()
+  const fileId = String(p?.fileId || '').trim()
+  if (!serverDataDir || !saveDir || !jobId || !fileId) return null
+  const strategies = buildLocalRawFolderStrategies(saveDir, jobId, p?.openclawJobId)
+  for (const s of strategies) {
+    const absDir = path.join(serverDataDir, s.rel)
+    const absFile = path.join(absDir, fileId)
+    const resolvedDir = path.resolve(absDir)
+    const resolvedFile = path.resolve(absFile)
+    if (!resolvedFile.startsWith(resolvedDir + path.sep) && resolvedFile !== resolvedDir) continue
+    try {
+      const st = await fs.stat(resolvedFile)
+      if (st.isFile()) {
+        return {
+          absFile: resolvedFile,
+          strategy: s.key,
+          sourceFolderPath: s.rel.replace(/\\/g, '/'),
+        }
+      }
+    } catch {
+      /* try next */
+    }
+  }
+  return null
+}
+
 // NOTE: 原矿唯一落点已收口到 rawMineWriter.mjs（writeRawMineToProjectFolder）
 
 const SMELT_DRAFT_MAX_FILES = 20
@@ -1727,11 +1774,41 @@ export function registerResearchRoutes(app) {
       const primaryFolderAbs = path.join(SERVER_DATA_DIR, primaryFolderRel)
       const primaryExists = await folderExists(primaryFolderAbs)
 
-      // 单文件夹原矿模型：只读标准目录 research_projects/<saveDir>/jobs/<jobId>/raw
-      const lr = await listMdFilesInAbsDir(primaryFolderAbs)
-      if (!lr.ok) throw lr.error
+      /**
+       * 与 migrate-local-raw-to-primary 一致的兼容目录：历史上原矿可能落在 openclawJobId 目录或 saveDir/raw。
+       * 列表合并：同名文件优先保留「标准真源目录」中的条目。
+       */
+      const folderStrategies = buildLocalRawFolderStrategies(saveDir, jobId, localJob.openclawJobId)
+
+      const scannedSources = []
+      const byName = new Map()
+      for (const s of folderStrategies) {
+        const absDir = path.join(SERVER_DATA_DIR, s.rel)
+        const lr = await listMdFilesInAbsDir(absDir)
+        if (!lr.ok) throw lr.error
+        const relPosix = s.rel.replace(/\\/g, '/')
+        scannedSources.push({
+          strategy: s.key,
+          folderPath: relPosix,
+          exists: await folderExists(absDir),
+          fileCount: lr.files.length,
+        })
+        for (const f of lr.files) {
+          if (!byName.has(f.name)) {
+            byName.set(f.name, {
+              ...f,
+              sourceStrategy: s.key,
+              sourceFolderPath: relPosix,
+            })
+          }
+        }
+      }
+
+      const outFiles = [...byName.values()].sort((a, b) =>
+        String(b.modifiedAt).localeCompare(String(a.modifiedAt)),
+      )
       const outFolderPath = primaryFolderRel.replace(/\\/g, '/')
-      const outFiles = lr.files
+      const legacyCount = outFiles.filter((f) => f.sourceStrategy && f.sourceStrategy !== 'primary_jobId_raw').length
 
       return ok(res, {
         jobId,
@@ -1739,9 +1816,11 @@ export function registerResearchRoutes(app) {
         folderPath: outFolderPath,
         folderSource: 'story_forge_local',
         folderIsFallback: false,
-        matchedStrategy: 'primary_jobId_raw',
+        matchedStrategy: legacyCount > 0 ? 'merged_primary_and_legacy' : 'primary_jobId_raw',
         primaryFolderPath: primaryFolderRel.replace(/\\/g, '/'),
         primaryExists,
+        scannedSources,
+        legacyFileCount: legacyCount,
         debug,
         files: outFiles,
       })
@@ -1766,16 +1845,16 @@ export function registerResearchRoutes(app) {
       const saveDir = String(localJob.saveDir || '').trim()
       if (!saveDir) return bad(res, 400, 'missing_save_dir', '该任务未返回 saveDir，无法定位本地原矿目录。')
 
-      const relDir = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
-      const absDir = path.join(SERVER_DATA_DIR, relDir)
-      const absFile = path.join(absDir, fileId)
-      const resolvedDir = path.resolve(absDir)
-      const resolvedFile = path.resolve(absFile)
-      if (!resolvedFile.startsWith(resolvedDir + path.sep) && resolvedFile !== resolvedDir) {
-        return bad(res, 400, 'invalid_file_id', 'fileId 越界。')
-      }
-      await fs.rm(resolvedFile, { force: true })
-      return ok(res, { ok: true, jobId, fileId })
+      const hit = await resolveLocalRawMdAbsFile({
+        serverDataDir: SERVER_DATA_DIR,
+        saveDir,
+        jobId,
+        openclawJobId: localJob.openclawJobId,
+        fileId,
+      })
+      if (!hit) return bad(res, 404, 'not_found', '未找到该本地原矿文件。')
+      await fs.rm(hit.absFile, { force: true })
+      return ok(res, { ok: true, jobId, fileId, sourceFolderPath: hit.sourceFolderPath })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_local_raw_md_delete_error', msg)
@@ -1797,21 +1876,23 @@ export function registerResearchRoutes(app) {
       const saveDir = String(localJob.saveDir || '').trim()
       if (!saveDir) return bad(res, 400, 'missing_save_dir', '该任务未返回 saveDir，无法定位本地原矿目录。')
 
-      const relDir = path.join('research_projects', saveDir, 'jobs', jobId, 'raw')
-      const absDir = path.join(SERVER_DATA_DIR, relDir)
-      const absFile = path.join(absDir, fileId)
-      const resolvedDir = path.resolve(absDir)
-      const resolvedFile = path.resolve(absFile)
-      if (!resolvedFile.startsWith(resolvedDir + path.sep) && resolvedFile !== resolvedDir) {
-        return bad(res, 400, 'invalid_file_id', 'fileId 越界。')
-      }
-      const content = await fs.readFile(resolvedFile, 'utf8')
+      const hit = await resolveLocalRawMdAbsFile({
+        serverDataDir: SERVER_DATA_DIR,
+        saveDir,
+        jobId,
+        openclawJobId: localJob.openclawJobId,
+        fileId,
+      })
+      if (!hit) return bad(res, 404, 'not_found', '未找到该本地原矿文件。')
+      const content = await fs.readFile(hit.absFile, 'utf8')
       return ok(res, {
         jobId,
         fileId,
         name: fileId,
         content,
         contentSource: 'story_forge_local',
+        sourceStrategy: hit.strategy,
+        sourceFolderPath: hit.sourceFolderPath,
       })
     } catch (e) {
       const code = e && typeof e === 'object' && 'code' in e ? String(e.code) : ''
