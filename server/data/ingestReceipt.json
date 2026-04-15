@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "byJobId": {
+    "rj_test": {
+      "traceId": "ingest_mo0409tg_o6okhg",
+      "receivedAt": "2026-04-15T13:51:57.364Z",
+      "source": "openclaw_push",
+      "runId": "local_ingest_001",
+      "presetKey": "debug",
+      "contentLength": 4,
+      "status": "failed",
+      "phase": "local_job_lookup",
+      "errorCode": "local_job_not_found",
+      "errorMessage": "未找到该 jobId 对应的任务。",
+      "jobId": "rj_test",
+      "updatedAt": "2026-04-15T13:51:57.369Z"
+    },
+    "rj_mo040mcz_3j65gr9n": {
+      "traceId": "ingest_mo041m1j_8crapc",
+      "receivedAt": "2026-04-15T13:52:59.863Z",
+      "source": "openclaw_push",
+      "runId": "local_ingest_002",
+      "presetKey": "drama_mine_daily_digest",
+      "contentLength": 16,
+      "status": "failed",
+      "phase": "unexpected_error",
+      "errorCode": "unexpected_error",
+      "errorMessage": "up is not defined",
+      "jobId": "rj_mo040mcz_3j65gr9n",
+      "updatedAt": "2026-04-15T13:52:59.877Z",
+      "saveDirAtProcess": "ghost_story",
+      "openclawJobId": "",
+      "relativeFilePath": "research_projects/ghost_story/raw/______-20260415-01.md",
+      "absoluteFilePath": "D:\\workspace\\story-forge-lab\\server\\data\\research_projects\\ghost_story\\raw\\______-20260415-01.md",
+      "writeSucceededAt": "2026-04-15T13:52:59.873Z",
+      "archiveRawFilePath": "",
+      "archiveId": "",
+      "archiveMode": ""
+    },
+    "rj_mo042iif_mbjgx6yz": {
+      "traceId": "ingest_mo042pez_96i34s",
+      "receivedAt": "2026-04-15T13:53:50.891Z",
+      "source": "openclaw_push",
+      "runId": "local_ingest_003",
+      "presetKey": "drama_mine_daily_digest",
+      "contentLength": 16,
+      "status": "succeeded",
+      "phase": "done",
+      "errorCode": "",
+      "errorMessage": "",
+      "jobId": "rj_mo042iif_mbjgx6yz",
+      "updatedAt": "2026-04-15T13:53:50.912Z",
+      "saveDirAtProcess": "ghost_story",
+      "openclawJobId": "",
+      "relativeFilePath": "research_projects/ghost_story/raw/______2-20260415-01.md",
+      "absoluteFilePath": "D:\\workspace\\story-forge-lab\\server\\data\\research_projects\\ghost_story\\raw\\______2-20260415-01.md",
+      "writeSucceededAt": "2026-04-15T13:53:50.907Z",
+      "archiveRawFilePath": "",
+      "archiveId": "",
+      "archiveMode": ""
+    }
+  }
+}

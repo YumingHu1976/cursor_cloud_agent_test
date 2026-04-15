@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "byJobId": {
+    "rj_mo040mcz_3j65gr9n": {
+      "traceId": "ingest_mo041m1j_8crapc",
+      "triggerSource": "openclaw_push",
+      "jobId": "rj_mo040mcz_3j65gr9n",
+      "saveDir": "ghost_story",
+      "openclawJobId": "",
+      "presetKey": "drama_mine_daily_digest",
+      "runId": "local_ingest_002",
+      "filename": "______-20260415-01.md",
+      "relativeFilePath": "research_projects/ghost_story/raw/______-20260415-01.md",
+      "absoluteFilePath": "D:\\workspace\\story-forge-lab\\server\\data\\research_projects\\ghost_story\\raw\\______-20260415-01.md",
+      "serverDataDir": "D:\\workspace\\story-forge-lab\\server\\data",
+      "cwd": "D:\\workspace\\story-forge-lab",
+      "dirname": "D:\\workspace\\story-forge-lab\\server",
+      "writeSucceededAt": "2026-04-15T13:52:59.873Z",
+      "archiveUpdated": false,
+      "archiveRawFilePath": "",
+      "contentLength": 16,
+      "updatedAt": "2026-04-15T13:52:59.873Z"
+    },
+    "rj_mo042iif_mbjgx6yz": {
+      "traceId": "ingest_mo042pez_96i34s",
+      "triggerSource": "openclaw_push",
+      "jobId": "rj_mo042iif_mbjgx6yz",
+      "saveDir": "ghost_story",
+      "openclawJobId": "",
+      "presetKey": "drama_mine_daily_digest",
+      "runId": "local_ingest_003",
+      "filename": "______2-20260415-01.md",
+      "relativeFilePath": "research_projects/ghost_story/raw/______2-20260415-01.md",
+      "absoluteFilePath": "D:\\workspace\\story-forge-lab\\server\\data\\research_projects\\ghost_story\\raw\\______2-20260415-01.md",
+      "serverDataDir": "D:\\workspace\\story-forge-lab\\server\\data",
+      "cwd": "D:\\workspace\\story-forge-lab",
+      "dirname": "D:\\workspace\\story-forge-lab\\server",
+      "writeSucceededAt": "2026-04-15T13:53:50.907Z",
+      "archiveUpdated": false,
+      "archiveRawFilePath": "",
+      "contentLength": 16,
+      "updatedAt": "2026-04-15T13:53:50.908Z"
+    }
+  }
+}

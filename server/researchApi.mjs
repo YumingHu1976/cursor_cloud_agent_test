@@ -1323,19 +1323,6 @@ export function registerResearchRoutes(app) {
         archiveMode: '',
       })
 
-      logExecEvent('info', 'research.ingest.archive_upsert', {
-        traceId,
-        triggerSource: source,
-        status: 'ok',
-        jobId,
-        runId,
-        presetKey,
-        archiveId: up.archive.id,
-        archiveMode: up.mode,
-        filename,
-        rawFilePath: relFile.replace(/\\/g, '/'),
-      })
-
       // 仅返回相对路径；不暴露服务器绝对路径
       return ok(res, {
         ok: true,
