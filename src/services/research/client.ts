@@ -99,6 +99,9 @@ export type ResearchRunItem = {
   finishedAt: string | null
   durationMs?: number | null
   summary: string
+  /** OpenClaw run-log 持久化的完整正文（若上游支持，则无需再调用 /content）。 */
+  outputText?: string
+  traceId?: string
 }
 
 export type ResearchRunTriggerData = {

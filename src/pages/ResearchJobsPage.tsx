@@ -180,6 +180,19 @@ function mapAdminRunRow(x: unknown): ResearchRunItem {
       : typeof r.duration_ms === 'number'
         ? r.duration_ms
         : null
+  // OpenClaw 新版 runs 可能直接返回 outputText（持久化到 run-log），避免依赖 session/content 接口。
+  const outputText =
+    typeof r.outputText === 'string'
+      ? r.outputText
+      : typeof r.output_text === 'string'
+        ? r.output_text
+        : ''
+  const traceId =
+    typeof r.traceId === 'string'
+      ? r.traceId
+      : typeof r.trace_id === 'string'
+        ? r.trace_id
+        : ''
   const summary = typeof r.summary === 'string' ? r.summary : ''
   return {
     runId: id,
@@ -188,6 +201,8 @@ function mapAdminRunRow(x: unknown): ResearchRunItem {
     finishedAt: finished,
     durationMs: dur,
     summary,
+    ...(outputText ? { outputText } : {}),
+    ...(traceId ? { traceId } : {}),
   }
 }
 
@@ -923,6 +938,13 @@ export function ResearchJobsPage(props: {
       setRunContentErr(null)
       return
     }
+    // 若 runs 列表已携带 outputText，则无需再调用 /content（该接口依赖 session TTL，易触发 SESSION_MISSING）。
+    const row = runsSorted.find((r) => r.runId === selectedRunId) || null
+    if (row && typeof row.outputText === 'string' && row.outputText.trim()) {
+      setRunContentLoading(false)
+      setRunContentErr(null)
+      return
+    }
     const ck = runContentCacheKey(selectedId, selectedRunId)
     if (runContentByKey[ck]) {
       setRunContentLoading(false)
@@ -946,11 +968,16 @@ export function ResearchJobsPage(props: {
     return () => {
       cancelled = true
     }
-  }, [selectedId, selectedRunId, runContentByKey])
+  }, [selectedId, selectedRunId, runContentByKey, runsSorted])
 
   /** 列表里的轻量摘要（runs 接口） */
   const activeRunSummary = useMemo(
     () => String(activeRun?.summary ?? '').trim(),
+    [activeRun],
+  )
+
+  const activeRunOutputText = useMemo(
+    () => String(activeRun?.outputText ?? '').trim(),
     [activeRun],
   )
 
@@ -964,8 +991,9 @@ export function ResearchJobsPage(props: {
   /** 写入候选统一正文：优先完整 content，否则回退 summary */
   const activeRunSourceText = useMemo(() => {
     if (activeRunFullContent) return activeRunFullContent
+    if (activeRunOutputText) return activeRunOutputText
     return activeRunSummary
-  }, [activeRunFullContent, activeRunSummary])
+  }, [activeRunFullContent, activeRunOutputText, activeRunSummary])
 
   const runForIngest = useMemo((): ResearchRunItem | null => {
     if (!activeRun) return null
