@@ -3,6 +3,7 @@ import { ResearchRunContentPanel, type RunBodyView } from '../components/Researc
 import { pickResearchRunBodyMarkdown } from '../lib/researchRunContentBody'
 import {
   getResearchRunContent,
+  listRuns,
   type ResearchRunContentPayload,
 } from '../services/research/client'
 
@@ -49,6 +50,28 @@ export function ResearchRunDetailPage(props: {
     setPayload(null)
     setView('render')
     void (async () => {
+      // 优先走 runs 列表中的 outputText（OpenClaw run-log 已持久化），避免 /content 依赖 session TTL。
+      const rr = await listRuns(props.jobId, 30)
+      if (cancelled) return
+      if (rr.ok) {
+        const found = (rr.data.runs || []).find((x) => x && x.runId === props.runId) || null
+        const txt = found && typeof found.outputText === 'string' ? found.outputText.trim() : ''
+        if (txt) {
+          setLoading(false)
+          setPayload({
+            ok: true,
+            jobId: props.jobId,
+            runId: props.runId,
+            summary: typeof found?.summary === 'string' ? found.summary : '',
+            content: txt,
+            contentSource: 'runs.outputText',
+            contentLength: txt.length,
+          })
+          return
+        }
+      }
+
+      // fallback：旧链路（可能 SESSION_MISSING）
       const r = await getResearchRunContent(props.jobId, props.runId)
       if (cancelled) return
       setLoading(false)
