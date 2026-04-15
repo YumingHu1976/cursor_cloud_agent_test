@@ -92,6 +92,7 @@ import {
   type IngestReceiptPayload,
   type ResearchRunContentPayload,
   type ResearchRunItem,
+  ingestRawMine,
 } from '../services/research/client'
 
 const SMELT_PROFILE_LS_PREFIX = 'storyforge.lab.smeltPromptProfileKey.byJob.'
@@ -248,6 +249,7 @@ export function ResearchJobsPage(props: {
   const [runsLoading, setRunsLoading] = useState(false)
   const [runs, setRuns] = useState<ResearchRunItem[]>([])
   const [runsNote, setRunsNote] = useState<string>('')
+  const [manualRawWriteBusy, setManualRawWriteBusy] = useState(false)
   const [runSubmittingId, setRunSubmittingId] = useState<string | null>(null)
   const [selectedRunId, setSelectedRunId] = useState<string>('')
   const [runBodyView, setRunBodyView] = useState<RunBodyView>('render')
@@ -1175,7 +1177,45 @@ export function ResearchJobsPage(props: {
     )
   }
 
-  // 单文件夹原矿模型：不再支持“手动归档为原矿”（原矿仅由 OpenClaw 自动 push 落盘到 raw 文件夹）
+  async function manualWriteRawMine() {
+    if (!selected || !activeRun?.runId || !canManualIngest) return
+    if (manualRawWriteBusy) return
+    setErr('')
+    setFollowUp(null)
+    setManualRawWriteBusy(true)
+    setNote('正在手动落盘为原矿（写入本机 raw 文件夹）…')
+    try {
+      const presetKey = String(selected.presetKey || '').trim()
+      if (!presetKey) {
+        setNote('')
+        setErr('无法手动落盘：缺少 presetKey。')
+        return
+      }
+      const r = await ingestRawMine(selected.id, {
+        source: 'manual_ui',
+        runId: String(activeRun.runId || '').trim(),
+        presetKey,
+        title: String(selected.name || '').trim(),
+        content: String(activeRunSourceText || '').trim(),
+        pushedAt: Date.now(),
+      })
+      if (!r.ok) {
+        setNote('')
+        setErr(`手动落盘失败：${r.error.code}: ${r.error.message}`)
+        return
+      }
+      setErr('')
+      setNote('手动落盘成功：已写入 raw 文件夹。正在刷新原矿列表…')
+      setRemoteRawOpen(true)
+      setRawMineAutoRefreshUntilMs(Date.now() + 30_000)
+      await refreshRawMineList(selected.id)
+      setNote('原矿列表已刷新。')
+    } finally {
+      setManualRawWriteBusy(false)
+    }
+  }
+
+  // 单文件夹原矿模型：保留 OpenClaw 自动 push，同时提供“手动落盘”以便提前验证链路。
 
   async function refresh() {
     setLoading(true)
@@ -4046,6 +4086,19 @@ export function ResearchJobsPage(props: {
                       <code className="text-white/55">research_projects/&lt;saveDir&gt;/raw/</code>
                       。「原矿文件」列表会合并显示该路径与历史兼容目录（若有），可直接多选用于熔炼；不满意可删除文件。
                     </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={!canManualIngest || manualRawWriteBusy}
+                        onClick={manualWriteRawMine}
+                        className="rounded-md border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-white/75 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        手动落盘为原矿
+                      </button>
+                      <div className="text-[11px] text-white/45">
+                        用当前选中 run 的文本（content/summary）直接写入本机 raw，用于提前验证落盘与原矿列表。
+                      </div>
+                    </div>
                   </div>
 
                   <div className="mt-4 rounded-md border border-white/10 bg-black/30 p-3">

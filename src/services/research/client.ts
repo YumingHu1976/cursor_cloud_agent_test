@@ -404,6 +404,24 @@ export async function deleteLocalRawMdFile(jobId: string, fileId: string): Promi
   })
 }
 
+export type IngestRawMineReq = {
+  traceId?: string
+  source?: string
+  runId: string
+  presetKey: string
+  title?: string
+  content: string
+  pushedAt?: number
+}
+
+export async function ingestRawMine(jobId: string, body: IngestRawMineReq): Promise<ApiResp<Record<string, unknown>>> {
+  return requestJson(`/api/research/jobs/${encodeURIComponent(jobId)}/ingest-raw-mine`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
 export type IngestAuditPayload = {
   found: boolean
   audit?: {
