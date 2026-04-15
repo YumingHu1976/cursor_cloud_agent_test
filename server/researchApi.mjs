@@ -62,6 +62,7 @@ import {
   getLocalResearchJob,
   listLocalResearchJobs,
   patchLocalResearchJob,
+  setLocalResearchJobOpenclawJobId,
   removeLocalResearchJob,
   updateLocalResearchJobExecStatus,
 } from './researchJobsStore.mjs'
@@ -433,7 +434,8 @@ export function registerResearchRoutes(app) {
   async function resolveOpenclawJobIdOrNull(localJobId) {
     const local = await getLocalResearchJob(localJobId)
     if (!local) return { ok: false, status: 404, code: 'not_found', message: '任务不存在。' }
-    const ocid = String(local.openclawJobId || '').trim()
+    const ocid0 = String(local.openclawJobId || '').trim()
+    const ocid = /^job-\d+/i.test(ocid0) ? '' : ocid0
     if (!ocid) {
       return { ok: true, localJob: local, openclawJobId: '', needsProvision: true }
     }
@@ -1632,6 +1634,15 @@ export function registerResearchRoutes(app) {
       })
       const r = await triggerResearchJobOnce({ jobId: id, adminCfg, source: 'manual', traceId })
       if (!r.ok) return bad(res, r.status || 502, r.code, r.message, r.details)
+      // 彻底修复：一旦触发链路拿到真实 openclawJobId，立即回写到本地 store，避免保存临时 job-xxx。
+      const ocid = String(r.openclawJobId || '').trim()
+      if (ocid) {
+        try {
+          await setLocalResearchJobOpenclawJobId(id, ocid)
+        } catch {
+          /* ignore */
+        }
+      }
       const norm = normalizeRunTriggerBody(r.upstream)
       return ok(res, { ...norm, localJobId: id, openclawJobId: r.openclawJobId, runId: r.runId || norm.runId || '' })
     } catch (e) {

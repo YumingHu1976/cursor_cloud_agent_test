@@ -61,6 +61,10 @@ function normalizeScheduleType(x) {
 
 function normalizeJob(raw, t) {
   const id = String(raw?.id || '').trim()
+  // 历史错误数据：某些版本曾写入临时占位 openclawJobId（如 job-<timestamp>）。
+  // 该值会导致后续请求打到不存在的 Admin jobId，从而触发 404；此处统一视为“未绑定执行层”。
+  const ocid0 = String(raw?.openclawJobId || '').trim()
+  const ocid = /^job-\d+/i.test(ocid0) ? '' : ocid0
   return {
     id,
     name: String(raw?.name || '').trim(),
@@ -71,7 +75,7 @@ function normalizeJob(raw, t) {
     timezone: String(raw?.timezone || '').trim() || 'Asia/Shanghai',
     enabled: raw?.enabled === false ? false : true,
     /** 执行层 job id（OpenClaw Admin/Cron）；可为空，首次运行时懒创建 */
-    openclawJobId: String(raw?.openclawJobId || '').trim() || '',
+    openclawJobId: ocid || '',
     /** 调度真源（Story Forge）运行元数据：用于去重、防抖、排障 */
     lastTriggeredAt: raw?.lastTriggeredAt || null,
     lastTriggerStatus: String(raw?.lastTriggerStatus || '').trim() || '',
