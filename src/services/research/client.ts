@@ -265,7 +265,7 @@ export async function listRuns(
 }
 
 /**
- * GET /api/research/jobs/:jobId/runs/:runId/content — 透传 Admin 正文载荷。
+ * GET /api/research/jobs/:jobId/runs/:runId/content — Story Forge 本机解析正文（原矿/索引/listRuns 等），非 OpenClaw Admin 透传。
  * 展示层请用 `pickResearchRunBodyMarkdown` 归一正文（兼容 markdown/body 等与 content 并存）。
  */
 export type ResearchRunContentPayload = {

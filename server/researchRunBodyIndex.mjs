@@ -34,7 +34,19 @@ async function atomicWriteJson(filePath, data) {
 async function readDoc() {
   try {
     const raw = await fs.readFile(DATA_PATH, 'utf8')
-    const j = JSON.parse(raw)
+    let j = null
+    try {
+      j = raw ? JSON.parse(raw) : null
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      // 防御性：索引文件损坏时不要让 run content 链路整体崩溃
+      // eslint-disable-next-line no-console
+      console.warn('[researchRunBodyIndex] index json parse failed; fallback to empty index', {
+        path: DATA_PATH,
+        error: msg,
+      })
+      return { version: 1, byJobId: {} }
+    }
     const version = typeof j?.version === 'number' ? j.version : 1
     const byJobId = j?.byJobId && typeof j.byJobId === 'object' ? j.byJobId : {}
     return { version, byJobId }
@@ -42,7 +54,14 @@ async function readDoc() {
     if (e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT') {
       return { version: 1, byJobId: {} }
     }
-    throw e
+    const msg = e instanceof Error ? e.message : String(e)
+    // eslint-disable-next-line no-console
+    console.warn('[researchRunBodyIndex] index read failed; fallback to empty index', {
+      path: DATA_PATH,
+      error: msg,
+      code: e && typeof e === 'object' && 'code' in e ? e.code : undefined,
+    })
+    return { version: 1, byJobId: {} }
   }
 }
 
@@ -51,7 +70,7 @@ async function writeDoc(doc) {
 }
 
 /**
- * 将 ingest 落盘的相对路径（posix，相对 server/data）与 jobId+runId 绑定，供 /runs/:runId/content 本机直读。
+ * 将 ingest 落盘的相对路径（posix，相对 server/data）与 jobId+runId 绑定，供 Story Forge 本机解析 run 正文时直读。
  * @param {string} jobId
  * @param {string} runId
  * @param {string} relFile posix，如 research_projects/foo/raw/bar.md

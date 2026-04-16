@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "byJobId": {
+    "job_local_integration": {
+      "run-integration-abc123xyz": "research_projects/demo_save/raw/note-bc123xyz.md"
+    },
+    "job_mock_local_verify": {
+      "run-1776272682658-0ol1ns": "research_projects/test_job_01/raw/mock-run-body.md"
+    }
+  },
+  "updatedAt": "2026-04-16T04:07:29.161Z"
+}

@@ -15,19 +15,6 @@ describe('resolveResearchRunContent (integration)', () => {
     await fs.mkdir(path.dirname(abs), { recursive: true })
     await fs.writeFile(abs, `# 测试原矿\n\nrun ref: ${runId}\n`, 'utf8')
 
-    let openclawCalls = 0
-    const getRunContentOpenclaw = async () => {
-      openclawCalls += 1
-      return {
-        ok: false,
-        error: {
-          code: 'openclaw_admin_http_error',
-          message: 'OpenClaw Admin API 失败（HTTP 404）。',
-          details: { status: 404, method: 'GET', url: 'http://mock/runs/content' },
-        },
-      }
-    }
-
     const out = await resolveResearchRunContent({
       jobId,
       runId,
@@ -48,12 +35,10 @@ describe('resolveResearchRunContent (integration)', () => {
         openclawJobId: 'cron_mock_job',
         needsProvision: false,
       }),
-      getRunContentOpenclaw,
     })
 
     assert.equal(out.ok, true)
     assert.equal(out.data.contentSource, 'local_file')
     assert.ok(String(out.data.content || '').includes(runId))
-    assert.equal(openclawCalls, 0)
   })
 })

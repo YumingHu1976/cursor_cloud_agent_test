@@ -3,7 +3,6 @@ import {
   deleteJob,
   getCronStatus,
   getJobRawMdFileContent,
-  getRunContent,
   httpStatusFromOpenClawError,
   listJobRawMdFiles,
   listJobs,
@@ -1292,7 +1291,7 @@ export function registerResearchRoutes(app) {
       })
       const writeSucceededAt = new Date().toISOString()
 
-      // 与注释一致：ingest 成功时 upsert 原矿档案（供 /runs/:runId/content 与「原矿档案库」按 jobId+runId 命中正文）。
+      // 与注释一致：ingest 成功时 upsert 原矿档案（供本机 GET .../runs/:runId/content 解析与「原矿档案库」按 jobId+runId 命中正文）。
       // 此前仅落盘 .md 未写档案，导致新标签详情页只能打 OpenClaw /content（易 404）。
       let archiveUpsertOk = false
       let archiveIdForAudit = ''
@@ -1715,8 +1714,8 @@ export function registerResearchRoutes(app) {
   })
 
   /**
-   * Run 正文：本机为真源（archive → 落盘 raw → listRuns.outputText → 最后才 OpenClaw /content）。
-   * 命中本机任一来源后不再请求 OpenClaw。
+   * Run 正文：本机为真源（archive → 本地 raw 扫描 → 索引/exec/audit → listRuns.outputText）。
+   * 不再调用 OpenClaw Admin GET .../runs/:runId/content 拉取正文。
    */
   app.get('/api/research/jobs/:jobId/runs/:runId/content', async (req, res) => {
     try {
@@ -1735,7 +1734,6 @@ export function registerResearchRoutes(app) {
         getLatestIngestAudit,
         listRunsOpenclaw: (openclawJobId, limit) => listRuns(adminCfg, openclawJobId, limit),
         resolveOpenclawJobId: resolveOpenclawJobIdOrNull,
-        getRunContentOpenclaw: (openclawJobId, rid) => getRunContent(adminCfg, openclawJobId, rid),
       })
       if (!resolved.ok) {
         const st = Number(resolved.status) || 502

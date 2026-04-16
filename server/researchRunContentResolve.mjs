@@ -1,6 +1,5 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { httpStatusFromOpenClawError } from './openclawAdminClient.mjs'
 import { logExecEvent } from './execLog.mjs'
 import { setResearchRunBodyRelPath } from './researchRunBodyIndex.mjs'
 
@@ -39,6 +38,227 @@ function logContentSource(jobId, runId, contentSource, extra = {}) {
   })
 }
 
+function parseRunIdFromFrontMatter(headText) {
+  const s = String(headText || '')
+  // YAML front-matter: ---
+  // runId: run-...
+  // ---
+  if (!s.startsWith('---')) return ''
+  const lines = s.split(/\r?\n/)
+  if (!lines.length || lines[0].trim() !== '---') return ''
+  for (let i = 1; i < Math.min(lines.length, 80); i++) {
+    const line = lines[i]
+    if (line && line.trim() === '---') break
+    const m = /^\s*(runId|run_id)\s*:\s*(.+?)\s*$/.exec(String(line || ''))
+    if (m) return String(m[2] || '').trim().replace(/^["']|["']$/g, '')
+  }
+  return ''
+}
+
+function parseRunTimestampMsFromRunId(runId) {
+  const s = String(runId || '').trim()
+  const m = /^run-(\d{10,})-/.exec(s)
+  if (!m) return NaN
+  const n = Number(m[1])
+  return Number.isFinite(n) ? n : NaN
+}
+
+function isRawScanDebugEnabled() {
+  const v = String(process.env.DEBUG_RAW_SCAN || '').trim().toLowerCase()
+  return v === '1' || v === 'true' || v === 'yes'
+}
+
+/**
+ * 本地 raw 目录扫描 + mtime 兜底（仅本机 serverDataDir 下 research_projects）。
+ * @returns {Promise<{ ok: true, data: Record<string, unknown> } | null>}
+ */
+async function scanRawDir(ctx) {
+  const { jobId: j, runId: r, serverDataDir, saveDir, openclawJobId: ocid, localJob, trace, missReasons } = ctx
+  const dbg = isRawScanDebugEnabled()
+  const dlog = (...args) => {
+    if (dbg) console.debug('[scan]', ...args)
+  }
+
+  const strategies = buildLocalRawFolderStrategies(saveDir, j, ocid)
+  const candidates = []
+  let scanFileCount = 0
+  let scanDirCount = 0
+  for (const s of strategies) {
+    const absDir = absFromRel(serverDataDir, s.rel)
+    let names = []
+    try {
+      names = await fs.readdir(absDir)
+    } catch {
+      continue
+    }
+    const mdNames = names.filter(
+      (n) =>
+        n.toLowerCase().endsWith('.md') && !n.includes('..') && !n.includes('/') && !n.includes('\\'),
+    )
+    dlog('target dir:', absDir, 'files found:', mdNames.length)
+    scanDirCount += 1
+    for (const n of mdNames) {
+      const absFile = path.join(absDir, n)
+      try {
+        const baseRoot = path.resolve(String(serverDataDir || ''))
+        const resolvedFile = path.resolve(absFile)
+        if (!resolvedFile.startsWith(baseRoot + path.sep) && resolvedFile !== baseRoot) continue
+        const st = await fs.stat(absFile)
+        if (!st.isFile()) continue
+        dlog('checking', n, 'mtime:', st.mtimeMs, 'size:', st.size)
+        const relPosix = path.join(s.rel, n).replace(/\\/g, '/')
+        candidates.push({ abs: absFile, rel: relPosix, mtime: st.mtimeMs })
+        scanFileCount += 1
+      } catch {
+        /* */
+      }
+    }
+  }
+  candidates.sort((a, b) => b.mtime - a.mtime)
+  let scanMatched = 0
+  let scanFrontMatterMatched = 0
+  const runTs = parseRunTimestampMsFromRunId(r)
+  for (const c of candidates) {
+    try {
+      const text = await fs.readFile(c.abs, 'utf8')
+      const head = String(text || '').slice(0, 8192)
+      const fmRunId = parseRunIdFromFrontMatter(head)
+      const matchedByFrontMatter = fmRunId && fmRunId === r
+      const matchedByContent = String(text || '').includes(r)
+      if (matchedByFrontMatter || matchedByContent) {
+        scanMatched += 1
+        if (matchedByFrontMatter) scanFrontMatterMatched += 1
+        const diskTxt = String(text || '').trim()
+        if (!diskTxt) continue
+        logContentSource(j, r, 'local_file', {
+          contentLength: diskTxt.length,
+          localRel: c.rel,
+          via: matchedByFrontMatter ? 'raw_dir_scan_front_matter' : 'raw_dir_scan',
+        })
+        try {
+          await setResearchRunBodyRelPath(j, r, c.rel)
+        } catch {
+          /* */
+        }
+        return {
+          ok: true,
+          data: {
+            ok: true,
+            jobId: j,
+            runId: r,
+            summary: String(localJob.lastSummary || '').trim(),
+            content: diskTxt,
+            contentSource: 'local_file',
+            contentLength: diskTxt.length,
+          },
+        }
+      }
+    } catch {
+      /* */
+    }
+  }
+  trace('info', 'scan.done', {
+    scannedDirs: scanDirCount,
+    scannedFiles: scanFileCount,
+    matchedByContent: scanMatched,
+    matchedByFrontMatter: scanFrontMatterMatched,
+  })
+
+  if (scanFileCount && !scanMatched && candidates.length) {
+    if (Number.isFinite(runTs)) {
+      let best = null
+      let bestDiff = Infinity
+      for (const c of candidates) {
+        const diff = Math.abs(Number(c.mtime) - Number(runTs))
+        if (diff <= 60_000 && diff < bestDiff) {
+          best = c
+          bestDiff = diff
+        }
+      }
+      if (best) {
+        try {
+          const text = await fs.readFile(best.abs, 'utf8')
+          const diskTxt = String(text || '').trim()
+          if (diskTxt) {
+            dlog('fallback hit via', 'raw_dir_scan_mtime_close', 'diffMs:', bestDiff, 'picked:', best.rel)
+            trace('warn', 'scan.fallback.pick', {
+              mode: 'mtime_close_to_run_ts',
+              pickedRel: best.rel,
+              diffMs: bestDiff,
+            })
+            logContentSource(j, r, 'local_file', {
+              contentLength: diskTxt.length,
+              localRel: best.rel,
+              via: 'raw_dir_scan_mtime_close',
+              diffMs: bestDiff,
+            })
+            try {
+              await setResearchRunBodyRelPath(j, r, best.rel)
+            } catch {
+              /* */
+            }
+            return {
+              ok: true,
+              data: {
+                ok: true,
+                jobId: j,
+                runId: r,
+                summary: String(localJob.lastSummary || '').trim(),
+                content: diskTxt,
+                contentSource: 'local_file',
+                contentLength: diskTxt.length,
+              },
+            }
+          }
+        } catch {
+          /* fall through */
+        }
+      }
+    }
+
+    const newest = candidates[0]
+    if (newest) {
+      try {
+        const text = await fs.readFile(newest.abs, 'utf8')
+        const diskTxt = String(text || '').trim()
+        if (diskTxt) {
+          dlog('fallback hit via', 'raw_dir_scan_mtime_latest', 'picked:', newest.rel)
+          trace('warn', 'scan.fallback.pick', { mode: 'mtime_latest', pickedRel: newest.rel })
+          logContentSource(j, r, 'local_file', {
+            contentLength: diskTxt.length,
+            localRel: newest.rel,
+            via: 'raw_dir_scan_mtime_latest',
+          })
+          try {
+            await setResearchRunBodyRelPath(j, r, newest.rel)
+          } catch {
+            /* */
+          }
+          return {
+            ok: true,
+            data: {
+              ok: true,
+              jobId: j,
+              runId: r,
+              summary: String(localJob.lastSummary || '').trim(),
+              content: diskTxt,
+              contentSource: 'local_file',
+              contentLength: diskTxt.length,
+            },
+          }
+        }
+      } catch {
+        /* fall through */
+      }
+    }
+  }
+
+  missReasons.push(
+    scanFileCount ? (scanMatched ? 'scan_matched_but_empty' : 'scan_content_mismatch') : 'scan_no_files',
+  )
+  return null
+}
+
 /**
  * @param {{
  *   jobId: string
@@ -50,7 +270,6 @@ function logContentSource(jobId, runId, contentSource, extra = {}) {
  *   getLatestIngestAudit: (jobId: string) => Promise<any | null>
  *   listRunsOpenclaw: (openclawJobId: string, limit: number) => Promise<any>
  *   resolveOpenclawJobId: (jobId: string) => Promise<{ ok: boolean, status?: number, code?: string, message?: string, openclawJobId?: string, needsProvision?: boolean }>
- *   getRunContentOpenclaw: (openclawJobId: string, runId: string) => Promise<any>
  * }} deps
  * @returns {Promise<{ ok: true, data: Record<string, unknown> } | { ok: false, status: number, code: string, message: string, details?: unknown }>}
  */
@@ -65,13 +284,21 @@ export async function resolveResearchRunContent(deps) {
     getLatestIngestAudit,
     listRunsOpenclaw,
     resolveOpenclawJobId,
-    getRunContentOpenclaw,
   } = deps
 
   const j = String(jobId || '').trim()
   const r = String(runId || '').trim()
   if (!j || !r) {
     return { ok: false, status: 400, code: 'invalid_params', message: 'jobId 与 runId 均不能为空。' }
+  }
+
+  const missReasons = []
+  const trace = (level, step, data = {}) => {
+    const payload = { jobId: j, runId: r, step, ...data }
+    // eslint-disable-next-line no-console
+    if (level === 'warn') console.warn('[research.run_content.trace]', payload)
+    // eslint-disable-next-line no-console
+    else console.info('[research.run_content.trace]', payload)
   }
 
   // 1) RawMineArchive（rawMarkdown 或档案上的 rawFilePath）
@@ -110,11 +337,13 @@ export async function resolveResearchRunContent(deps) {
   } catch {
     /* continue */
   }
+  missReasons.push('archive_miss')
 
   const tryReadRelAsLocalFile = async (rel, summary, sourceTag) => {
     const relPosix = String(rel || '').trim().replace(/\\/g, '/')
     if (!relPosix || relPosix.includes('..')) return null
     try {
+      trace('info', 'local_file.try', { via: sourceTag, rel: relPosix })
       const abs = absFromRel(serverDataDir, relPosix)
       const baseRoot = path.resolve(String(serverDataDir || ''))
       const resolvedFile = path.resolve(abs)
@@ -144,15 +373,31 @@ export async function resolveResearchRunContent(deps) {
         },
       }
     } catch {
+      // 关键：读不到文件时暴露路径与错误码，便于判断“索引命中但文件不存在/权限”
+      try {
+        const abs = absFromRel(serverDataDir, relPosix)
+        const baseRoot = path.resolve(String(serverDataDir || ''))
+        const resolvedFile = path.resolve(abs)
+        if (!resolvedFile.startsWith(baseRoot + path.sep) && resolvedFile !== baseRoot) {
+          trace('warn', 'local_file.fail', { via: sourceTag, rel: relPosix, reason: 'path_outside_root' })
+        } else {
+          const st = await fs.stat(abs)
+          trace('warn', 'local_file.fail', {
+            via: sourceTag,
+            rel: relPosix,
+            reason: st && st.isFile && st.isFile() ? 'read_failed' : 'not_a_file',
+          })
+        }
+      } catch (e) {
+        trace('warn', 'local_file.fail', {
+          via: sourceTag,
+          rel: relPosix,
+          errorCode: e && typeof e === 'object' && 'code' in e ? e.code : undefined,
+          error: e instanceof Error ? e.message : String(e),
+        })
+      }
       return null
     }
-  }
-
-  // 2) research_projects/<saveDir>/raw/… — 索引、exec 落点、ingest audit、目录扫描
-  const idxRel = await getResearchRunBodyRelPath(j, r)
-  if (idxRel) {
-    const out = await tryReadRelAsLocalFile(idxRel, '', 'body_index')
-    if (out) return out
   }
 
   let localJob = null
@@ -162,13 +407,59 @@ export async function resolveResearchRunContent(deps) {
     localJob = null
   }
 
+  // 2a) 本地 raw 目录扫描优先（Worker 落盘 .md 与 Admin /runs/.../content 解耦后的主路径）
+  if (localJob) {
+    const saveDir = String(localJob.saveDir || '').trim()
+    const ocid = String(localJob.openclawJobId || '').trim()
+    trace('info', 'scan.start', {
+      phase: 'primary_local_raw',
+      saveDir: saveDir || '',
+      openclawJobId: ocid || '',
+    })
+    if (saveDir && r.length >= 6) {
+      const scanned = await scanRawDir({
+        jobId: j,
+        runId: r,
+        serverDataDir,
+        saveDir,
+        openclawJobId: ocid,
+        localJob,
+        trace,
+        missReasons,
+      })
+      if (scanned) return scanned
+    } else {
+      missReasons.push('scan_not_applicable')
+    }
+  } else {
+    trace('warn', 'local_job.miss')
+    missReasons.push('local_job_missing')
+  }
+
+  // 2b) researchRunBodyIndex（精确映射，次于扫描以避免“索引陈旧指向已删文件”长期占优）
+  trace('info', 'index.lookup.start')
+  const idxRel = await getResearchRunBodyRelPath(j, r)
+  if (idxRel) {
+    trace('info', 'index.lookup.hit', { rel: String(idxRel) })
+    const out = await tryReadRelAsLocalFile(idxRel, '', 'body_index')
+    if (out) return out
+    missReasons.push('index_hit_but_unreadable')
+  } else {
+    trace('info', 'index.lookup.miss')
+    missReasons.push('index_missing')
+  }
+
   if (localJob) {
     const execRun = String(localJob.execRunId || '').trim()
     const execRel = String(localJob.execRawFilePath || '').trim().replace(/\\/g, '/')
+    trace('info', 'exec.check', { execRunId: execRun || '', execRawFilePath: execRel || '' })
     if (execRel && r && execRun === r) {
       const summary = String(localJob.lastSummary || '').trim()
       const out = await tryReadRelAsLocalFile(execRel, summary, 'exec_raw_file')
       if (out) return out
+      missReasons.push('exec_hit_but_unreadable')
+    } else {
+      missReasons.push('exec_not_applicable')
     }
 
     let audit = null
@@ -177,6 +468,11 @@ export async function resolveResearchRunContent(deps) {
     } catch {
       audit = null
     }
+    trace('info', 'audit.check', {
+      auditFound: Boolean(audit),
+      auditRunId: audit ? String(audit.runId || '').trim() : '',
+      auditRel: audit ? String(audit.relativeFilePath || '').trim() : '',
+    })
     if (audit && String(audit.runId || '').trim() === r) {
       const relA = String(audit.relativeFilePath || '').trim().replace(/\\/g, '/')
       if (relA) {
@@ -186,73 +482,12 @@ export async function resolveResearchRunContent(deps) {
             : String(localJob.lastSummary || '').trim()
         const out = await tryReadRelAsLocalFile(relA, summary, 'ingest_audit')
         if (out) return out
+        missReasons.push('audit_hit_but_unreadable')
+      } else {
+        missReasons.push('audit_missing_rel')
       }
-    }
-
-    const saveDir = String(localJob.saveDir || '').trim()
-    const ocid = String(localJob.openclawJobId || '').trim()
-    if (saveDir && r.length >= 6) {
-      const strategies = buildLocalRawFolderStrategies(saveDir, j, ocid)
-      const candidates = []
-      for (const s of strategies) {
-        const absDir = absFromRel(serverDataDir, s.rel)
-        let names = []
-        try {
-          names = await fs.readdir(absDir)
-        } catch {
-          continue
-        }
-        for (const n of names) {
-          if (!n.toLowerCase().endsWith('.md')) continue
-          if (n.includes('..') || n.includes('/') || n.includes('\\')) continue
-          const absFile = path.join(absDir, n)
-          try {
-            const baseRoot = path.resolve(String(serverDataDir || ''))
-            const resolvedFile = path.resolve(absFile)
-            if (!resolvedFile.startsWith(baseRoot + path.sep) && resolvedFile !== baseRoot) continue
-            const st = await fs.stat(absFile)
-            if (!st.isFile()) continue
-            const relPosix = path.join(s.rel, n).replace(/\\/g, '/')
-            candidates.push({ abs: absFile, rel: relPosix, mtime: st.mtimeMs })
-          } catch {
-            /* */
-          }
-        }
-      }
-      candidates.sort((a, b) => b.mtime - a.mtime)
-      for (const c of candidates) {
-        try {
-          const text = await fs.readFile(c.abs, 'utf8')
-          if (text.includes(r)) {
-            const diskTxt = String(text || '').trim()
-            if (!diskTxt) continue
-            logContentSource(j, r, 'local_file', {
-              contentLength: diskTxt.length,
-              localRel: c.rel,
-              via: 'raw_dir_scan',
-            })
-            try {
-              await setResearchRunBodyRelPath(j, r, c.rel)
-            } catch {
-              /* */
-            }
-            return {
-              ok: true,
-              data: {
-                ok: true,
-                jobId: j,
-                runId: r,
-                summary: String(localJob.lastSummary || '').trim(),
-                content: diskTxt,
-                contentSource: 'local_file',
-                contentLength: diskTxt.length,
-              },
-            }
-          }
-        } catch {
-          /* */
-        }
-      }
+    } else {
+      missReasons.push('audit_not_applicable')
     }
   }
 
@@ -296,8 +531,9 @@ export async function resolveResearchRunContent(deps) {
       /* fall through */
     }
   }
+  missReasons.push('list_output_miss')
 
-  // 4) OpenClaw Admin /runs/:runId/content（仅本机均未命中时）
+  // 4) 架构级降级：不再调用 Admin GET .../runs/:runId/content 传输正文（与 Worker 独立落盘 .md 解耦，避免稳定 404）
   if (rr.needsProvision) {
     return {
       ok: false,
@@ -306,38 +542,17 @@ export async function resolveResearchRunContent(deps) {
       message: '该任务尚未在执行层创建（openclawJobId 为空）；请先手动运行一次以初始化执行层。',
     }
   }
-  let upstream = null
-  try {
-    upstream = await getRunContentOpenclaw(rr.openclawJobId, r)
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e)
-    return { ok: false, status: 500, code: 'research_run_content_error', message: msg }
+  trace('warn', 'run_body.unresolved', { miss_reason: missReasons.join(',') })
+  return {
+    ok: false,
+    status: 404,
+    code: 'local_run_body_not_found',
+    message:
+      '未在本机 raw、索引、exec 落点、ingest 审计或 listRuns.outputText 中解析到该 run 的正文。Admin GET /runs/:runId/content 已停用；请确认 ingest 已落盘或检查 saveDir/raw 目录。',
+    details: {
+      missReason: missReasons.join(','),
+      openclawJobId: String(rr.openclawJobId || '').trim(),
+      hint: '若 Worker 与 Story Forge 非同机，请确保 ingest 回调指向本服务且 server/data 下存在对应 md。',
+    },
   }
-  if (!upstream.ok) {
-    return {
-      ok: false,
-      status: httpStatusFromOpenClawError(upstream.error),
-      code: upstream.error?.code || 'openclaw_error',
-      message: upstream.error?.message || 'OpenClaw 拉取失败。',
-      details: upstream.error?.details,
-    }
-  }
-  const payload =
-    upstream.data && typeof upstream.data === 'object' ? { ...upstream.data } : { ok: true, jobId: j, runId: r }
-  const merged = {
-    ...payload,
-    jobId: j,
-    runId: r,
-    contentSource: 'openclaw_fallback',
-  }
-  const len =
-    typeof merged.content === 'string'
-      ? merged.content.length
-      : typeof merged.markdown === 'string'
-        ? merged.markdown.length
-        : typeof merged.body === 'string'
-          ? merged.body.length
-          : 0
-  logContentSource(j, r, 'openclaw_fallback', { contentLength: len })
-  return { ok: true, data: merged }
 }

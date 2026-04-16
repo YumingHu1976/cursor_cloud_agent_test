@@ -10,7 +10,9 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test:server": "node --test server/researchRunContent.integration.test.mjs"
+    "test:server": "node --test server/researchRunContent.integration.test.mjs",
+    "verify:local-raw": "node scripts/verify-local-raw-paths.mjs",
+    "verify:mock-raw-resolve": "node scripts/mock-local-raw-resolve.mjs"
   },
   "dependencies": {
     "dotenv": "^17.2.2",

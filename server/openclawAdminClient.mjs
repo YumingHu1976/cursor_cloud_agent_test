@@ -52,6 +52,15 @@ function safeTextPreview(text, max = 1600) {
   return `${t.slice(0, max)}\n…（已截断，原长=${t.length}）`
 }
 
+/** 诊断日志用：脱敏 headers，避免 token 泄露 */
+function redactHeadersForDiag(headers) {
+  const h = headers && typeof headers === 'object' ? headers : {}
+  const out = { ...h }
+  const tok = String(out['x-admin-token'] || '')
+  if (tok) out['x-admin-token'] = tok.length > 8 ? `${tok.slice(0, 4)}…${tok.slice(-4)}` : '(set)'
+  return out
+}
+
 function pickTraceIdFromHeaders(headers) {
   try {
     const candidates = [
@@ -134,6 +143,16 @@ async function requestJson(cfg, method, path, body, opts) {
       const responseTextPreview = safeTextPreview(text)
       const requestBodyPreview =
         body === undefined ? '' : safeTextPreview(typeof body === 'string' ? body : JSON.stringify(body))
+      // [DIAG] 上游非 2xx：打印完整 URL、Method、脱敏 Headers、响应体前 500 字符（text 已在上方 await resp.text()）
+      // eslint-disable-next-line no-console
+      console.warn('[openclaw_admin][DIAG] upstream error', {
+        status: resp.status,
+        method,
+        url,
+        headers: redactHeadersForDiag(headers),
+        responseBodyHead500: safeTextPreview(text, 500),
+        traceId: upstreamTraceId || traceId || '',
+      })
       return {
         ok: false,
         error: {
