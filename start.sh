@@ -2,6 +2,33 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PID_FILE="${ROOT_DIR}/.story-forge.pid"
+LOG_DIR="${ROOT_DIR}/logs"
+LOG_FILE="${LOG_DIR}/server.log"
+
+mkdir -p "${LOG_DIR}"
+
+if [[ -f "${PID_FILE}" ]]; then
+  PID="$(cat "${PID_FILE}" 2>/dev/null || true)"
+  if [[ -n "${PID}" ]] && kill -0 "${PID}" 2>/dev/null; then
+    echo "Story Forge server already running (pid=${PID})."
+    exit 0
+  fi
+  rm -f "${PID_FILE}"
+fi
+
+cd "${ROOT_DIR}"
+
+echo "Starting Story Forge server..."
+nohup npm run dev:server >>"${LOG_FILE}" 2>&1 &
+PID="$!"
+echo "${PID}" > "${PID_FILE}"
+
+echo "Started (pid=${PID}). Logs: ${LOG_FILE}"
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
 if [[ ! -f "package.json" ]]; then
