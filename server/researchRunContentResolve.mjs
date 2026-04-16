@@ -124,7 +124,9 @@ async function scanRawDir(ctx) {
       const absFile = path.join(absDir, n)
       try {
         const resolvedFile = path.resolve(absFile)
-        if (!resolvedFile.startsWith(baseRoot + path.sep) && resolvedFile !== baseRoot) continue
+        // 修复 Windows 盘根路径下的 startsWith 误判，同时严格防范路径穿越
+        const relPath = path.relative(baseRoot, resolvedFile)
+        if (relPath.startsWith('..') || path.isAbsolute(relPath)) continue
         const st = await fs.stat(absFile)
         if (!st.isFile()) continue
         dlog('checking', n, 'mtime:', st.mtimeMs, 'size:', st.size, 'source_dir:', sourceDir)
@@ -175,6 +177,12 @@ async function scanRawDir(ctx) {
             content: diskTxt,
             contentSource: 'local_file',
             contentLength: diskTxt.length,
+            details: {
+              via: matchedByFrontMatter ? 'raw_dir_scan_front_matter' : 'raw_dir_scan',
+              source_dir: c.sourceDir,
+              localRel: c.rel,
+              diffMs: undefined,
+            },
           },
         }
       }
@@ -233,6 +241,12 @@ async function scanRawDir(ctx) {
                 content: diskTxt,
                 contentSource: 'local_file',
                 contentLength: diskTxt.length,
+                details: {
+                  via: 'raw_dir_scan_mtime_close',
+                  source_dir: best.sourceDir,
+                  localRel: best.rel,
+                  diffMs: bestDiff,
+                },
               },
             }
           }
@@ -271,6 +285,12 @@ async function scanRawDir(ctx) {
               content: diskTxt,
               contentSource: 'local_file',
               contentLength: diskTxt.length,
+              details: {
+                via: 'raw_dir_scan_mtime_latest',
+                source_dir: newest.sourceDir,
+                localRel: newest.rel,
+                diffMs: undefined,
+              },
             },
           }
         }
