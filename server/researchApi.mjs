@@ -50,6 +50,7 @@ import {
 } from './miningPromptRefinementProfilesStore.mjs'
 import {
   createRawMineArchive,
+  findRawMineArchiveByJobRun,
   getRawMineArchiveById,
   listRawMineArchivesMeta,
   listRawMineArchivesByJobId,
@@ -1106,6 +1107,19 @@ export function registerResearchRoutes(app) {
     }
   })
 
+  app.get('/api/research/jobs/:id', async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim()
+      if (!id) return bad(res, 400, 'invalid_params', 'id 不能为空。')
+      const job = await getLocalResearchJob(id)
+      if (!job) return bad(res, 404, 'not_found', '任务不存在。')
+      return ok(res, { job })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return bad(res, 500, 'research_get_error', msg)
+    }
+  })
+
   /**
    * OpenClaw push：任务完成后将最终 markdown 主动推送到 Story Forge（本服务）。
    * - Story Forge 根据 jobId 回查任务 saveDir，落盘到 research_projects/<saveDir>/raw/
@@ -1651,13 +1665,35 @@ export function registerResearchRoutes(app) {
     }
   })
 
-  /** 按需拉取单条 run 完整正文（透传 Admin，不裁剪 content） */
+  /** 按需拉取单条 run 完整正文（优先本机原矿档案，其次透传 Admin） */
   app.get('/api/research/jobs/:jobId/runs/:runId/content', async (req, res) => {
     try {
       const jobId = String(req.params.jobId || '').trim()
       const runId = String(req.params.runId || '').trim()
       if (!jobId || !runId) {
         return bad(res, 400, 'invalid_params', 'jobId 与 runId 均不能为空。')
+      }
+      // 新标签详情页等链路：OpenClaw listRuns 窗口外或 /content 会话失效时，仍可从已 ingest 的原矿档案取正文。
+      try {
+        const arch = await findRawMineArchiveByJobRun(jobId, runId)
+        const txt = arch && typeof arch.rawMarkdown === 'string' ? arch.rawMarkdown.trim() : ''
+        if (txt) {
+          const summary =
+            arch && typeof arch.sourceSummary === 'string' && arch.sourceSummary.trim()
+              ? arch.sourceSummary.trim()
+              : ''
+          return ok(res, {
+            ok: true,
+            jobId,
+            runId,
+            summary,
+            content: txt,
+            contentSource: 'raw_mine_archive',
+            contentLength: txt.length,
+          })
+        }
+      } catch {
+        /* fall through to Admin */
       }
       const rr = await resolveOpenclawJobIdOrNull(jobId)
       if (!rr.ok) return bad(res, rr.status, rr.code, rr.message)

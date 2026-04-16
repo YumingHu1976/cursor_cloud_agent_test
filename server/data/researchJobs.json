@@ -11,7 +11,7 @@
       "timezone": "Asia/Shanghai",
       "enabled": true,
       "openclawJobId": "",
-      "lastTriggeredAt": "2026-04-15T16:52:31.563Z",
+      "lastTriggeredAt": "2026-04-16T00:52:35.469Z",
       "lastTriggerStatus": "failed",
       "lastTriggerError": "missing_openclaw_admin_base_url: 未配置 OPENCLAW_ADMIN_BASE_URL。",
       "lastTriggerErrorStage": "openclaw_admin_ensure_job_failed",
@@ -21,12 +21,12 @@
       "lastTriggerResponseBodyPreview": "",
       "lastTriggerTraceId": "",
       "lastCronMinuteKey": "",
-      "schedulerLeaseUntil": "2026-04-15T16:54:31.558Z",
+      "schedulerLeaseUntil": "2026-04-16T00:54:35.467Z",
       "execStatus": "failed",
-      "execTraceId": "exec_mo0aghje_gy8p61",
+      "execTraceId": "exec_mo0rlurx_jnp9nw",
       "execRunId": "",
-      "execAcceptedAt": "2026-04-15T16:52:31.563Z",
-      "execFinishedAt": "2026-04-15T16:52:31.570Z",
+      "execAcceptedAt": "2026-04-16T00:52:35.469Z",
+      "execFinishedAt": "2026-04-16T00:52:35.473Z",
       "execErrorCode": "missing_openclaw_admin_base_url",
       "execErrorMessage": "未配置 OPENCLAW_ADMIN_BASE_URL。",
       "execRawFilePath": "",
@@ -35,7 +35,7 @@
       "lastRunStatus": "",
       "lastSummary": "",
       "createdAt": "2026-04-15T13:52:13.619Z",
-      "updatedAt": "2026-04-15T16:52:31.571Z"
+      "updatedAt": "2026-04-16T00:52:35.473Z"
     },
     {
       "id": "rj_mo042iif_mbjgx6yz",
@@ -47,17 +47,17 @@
       "timezone": "Asia/Shanghai",
       "enabled": true,
       "openclawJobId": "",
-      "lastTriggeredAt": "2026-04-15T16:54:14.159Z",
+      "lastTriggeredAt": "2026-04-16T00:54:18.138Z",
       "lastTriggerStatus": "failed",
       "lastTriggerError": "missing_openclaw_admin_base_url: 未配置 OPENCLAW_ADMIN_BASE_URL。",
       "lastCronMinuteKey": "",
-      "schedulerLeaseUntil": "2026-04-15T16:56:14.150Z",
+      "schedulerLeaseUntil": "2026-04-16T00:56:18.133Z",
       "lastRunId": "",
       "lastRunAt": null,
       "lastRunStatus": "",
       "lastSummary": "",
       "createdAt": "2026-04-15T13:53:41.943Z",
-      "updatedAt": "2026-04-15T16:54:14.173Z"
+      "updatedAt": "2026-04-16T00:54:18.142Z"
     }
   ]
 }

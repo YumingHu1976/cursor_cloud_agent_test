@@ -51,7 +51,8 @@ export function ResearchRunDetailPage(props: {
     setView('render')
     void (async () => {
       // 优先走 runs 列表中的 outputText（OpenClaw run-log 已持久化），避免 /content 依赖 session TTL。
-      const rr = await listRuns(props.jobId, 30)
+      // 新标签详情页：runs 可能很多，limit 太小会导致找不到当前 run，从而误走 /content（SESSION_MISSING）。
+      const rr = await listRuns(props.jobId, 200)
       if (cancelled) return
       if (rr.ok) {
         const found = (rr.data.runs || []).find((x) => x && x.runId === props.runId) || null
