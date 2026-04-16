@@ -74,6 +74,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getLatestIngestAudit, setLatestIngestAudit } from './ingestAuditStore.mjs'
+import { getResearchRunBodyRelPath, setResearchRunBodyRelPath } from './researchRunBodyIndex.mjs'
+import { resolveResearchRunContent } from './researchRunContentResolve.mjs'
 import { getLatestIngestReceipt, upsertLatestIngestReceipt } from './ingestReceiptStore.mjs'
 import { writeRawMineToProjectFolder } from './rawMineWriter.mjs'
 import {
@@ -1279,6 +1281,11 @@ export function registerResearchRoutes(app) {
         })
         return bad(res, 400, wr.code, wr.message)
       }
+      try {
+        await setResearchRunBodyRelPath(jobId, runId, String(wr.relFile || '').replace(/\\/g, '/'))
+      } catch {
+        /* ignore */
+      }
       await upsertLatestIngestReceipt(jobId, {
         relativeFilePath: wr.relFile,
         absoluteFilePath: wr.absFile,
@@ -1707,7 +1714,10 @@ export function registerResearchRoutes(app) {
     }
   })
 
-  /** 按需拉取单条 run 完整正文（优先本机原矿档案，其次透传 Admin） */
+  /**
+   * Run 正文：本机为真源（archive → 落盘 raw → listRuns.outputText → 最后才 OpenClaw /content）。
+   * 命中本机任一来源后不再请求 OpenClaw。
+   */
   app.get('/api/research/jobs/:jobId/runs/:runId/content', async (req, res) => {
     try {
       const jobId = String(req.params.jobId || '').trim()
@@ -1715,74 +1725,23 @@ export function registerResearchRoutes(app) {
       if (!jobId || !runId) {
         return bad(res, 400, 'invalid_params', 'jobId 与 runId 均不能为空。')
       }
-      // 新标签详情页：避免误信 OpenClaw /content（404、SESSION_MISSING）。优先本机档案/落盘文件。
-      try {
-        const arch = await findRawMineArchiveByJobRun(jobId, runId)
-        let txt =
-          arch && typeof arch.rawMarkdown === 'string' ? String(arch.rawMarkdown).trim() : ''
-        if (!txt && arch && typeof arch.rawFilePath === 'string' && arch.rawFilePath.trim()) {
-          const rel = String(arch.rawFilePath).trim()
-          try {
-            const abs = path.join(SERVER_DATA_DIR, rel.split('/').join(path.sep))
-            txt = String(await fs.readFile(abs, 'utf8') || '').trim()
-          } catch {
-            txt = ''
-          }
-        }
-        if (txt) {
-          const summary =
-            arch && typeof arch.sourceSummary === 'string' && arch.sourceSummary.trim()
-              ? arch.sourceSummary.trim()
-              : ''
-          return ok(res, {
-            ok: true,
-            jobId,
-            runId,
-            summary,
-            content: txt,
-            contentSource: arch?.rawMarkdown && String(arch.rawMarkdown).trim() ? 'raw_mine_archive' : 'raw_mine_archive_file',
-            contentLength: txt.length,
-          })
-        }
-      } catch {
-        /* fall through */
+      const resolved = await resolveResearchRunContent({
+        jobId,
+        runId,
+        serverDataDir: SERVER_DATA_DIR,
+        findRawMineArchiveByJobRun,
+        getResearchRunBodyRelPath,
+        getLocalResearchJob,
+        getLatestIngestAudit,
+        listRunsOpenclaw: (openclawJobId, limit) => listRuns(adminCfg, openclawJobId, limit),
+        resolveOpenclawJobId: resolveOpenclawJobIdOrNull,
+        getRunContentOpenclaw: (openclawJobId, rid) => getRunContent(adminCfg, openclawJobId, rid),
+      })
+      if (!resolved.ok) {
+        const st = Number(resolved.status) || 502
+        return bad(res, st, resolved.code, resolved.message, resolved.details)
       }
-      try {
-        const localJob = await getLocalResearchJob(jobId)
-        if (localJob) {
-          const execRun = String(localJob.execRunId || '').trim()
-          const rel = String(localJob.execRawFilePath || '').trim()
-          if (rel && runId && execRun === runId) {
-            const abs = path.join(SERVER_DATA_DIR, rel.split('/').join(path.sep))
-            const body = await fs.readFile(abs, 'utf8')
-            const diskTxt = String(body || '').trim()
-            if (diskTxt) {
-              return ok(res, {
-                ok: true,
-                jobId,
-                runId,
-                summary: String(localJob.lastSummary || '').trim(),
-                content: diskTxt,
-                contentSource: 'local_exec_raw_file',
-                contentLength: diskTxt.length,
-              })
-            }
-          }
-        }
-      } catch {
-        /* fall through to Admin */
-      }
-      const rr = await resolveOpenclawJobIdOrNull(jobId)
-      if (!rr.ok) return bad(res, rr.status, rr.code, rr.message)
-      if (rr.needsProvision) {
-        return bad(res, 400, 'job_not_provisioned', '该任务尚未在执行层创建（openclawJobId 为空）；请先手动运行一次以初始化执行层。')
-      }
-      const r = await getRunContent(adminCfg, rr.openclawJobId, runId)
-      if (!r.ok) {
-        const httpStatus = httpStatusFromOpenClawError(r.error)
-        return bad(res, httpStatus, r.error.code, r.error.message, r.error.details)
-      }
-      return ok(res, r.data ?? {})
+      return ok(res, resolved.data ?? {})
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return bad(res, 500, 'research_run_content_error', msg)
