@@ -50,8 +50,7 @@ export function ResearchRunDetailPage(props: {
     setPayload(null)
     setView('render')
     void (async () => {
-      // 优先走 runs 列表中的 outputText（OpenClaw run-log 已持久化），避免 /content 依赖 session TTL。
-      // 新标签详情页：runs 可能很多，limit 太小会导致找不到当前 run，从而误走 /content（SESSION_MISSING）。
+      // 优先走 runs 列表中的 outputText（若 OpenClaw 已持久化）。否则走 /content：服务端会优先本机原矿档案/落盘 md，再才请求 Admin。
       const rr = await listRuns(props.jobId, 200)
       if (cancelled) return
       if (rr.ok) {

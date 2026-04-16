@@ -1284,6 +1284,45 @@ export function registerResearchRoutes(app) {
         absoluteFilePath: wr.absFile,
       })
       const writeSucceededAt = new Date().toISOString()
+
+      // 与注释一致：ingest 成功时 upsert 原矿档案（供 /runs/:runId/content 与「原矿档案库」按 jobId+runId 命中正文）。
+      // 此前仅落盘 .md 未写档案，导致新标签详情页只能打 OpenClaw /content（易 404）。
+      let archiveUpsertOk = false
+      let archiveIdForAudit = ''
+      try {
+        const ur = await upsertRawMineArchive({
+          jobId,
+          runId,
+          presetKey,
+          rawMarkdown: content,
+          title,
+          source,
+          rawFilePath: wr.relFile,
+          traceId,
+        })
+        archiveUpsertOk = Boolean(ur?.ok)
+        if (ur?.ok && ur.archive && typeof ur.archive.id === 'string') {
+          archiveIdForAudit = String(ur.archive.id).trim()
+        }
+        if (!ur?.ok) {
+          logExecEvent('warn', 'research.ingest.archive_upsert_failed', {
+            traceId,
+            jobId,
+            runId,
+            code: ur?.code,
+            message: ur?.message,
+          })
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e)
+        logExecEvent('warn', 'research.ingest.archive_upsert_failed', {
+          traceId,
+          jobId,
+          runId,
+          errorMessage: msg,
+        })
+      }
+
       await setLatestIngestAudit(jobId, {
         traceId,
         triggerSource: source,
@@ -1299,8 +1338,8 @@ export function registerResearchRoutes(app) {
         cwd: process.cwd(),
         dirname: __dirname,
         writeSucceededAt,
-        archiveUpdated: false,
-        archiveRawFilePath: '',
+        archiveUpdated: archiveUpsertOk,
+        archiveRawFilePath: wr.relFile,
         contentLength: content.length,
       })
 
@@ -1334,9 +1373,9 @@ export function registerResearchRoutes(app) {
         errorCode: '',
         errorMessage: '',
         writeSucceededAt,
-        archiveRawFilePath: '',
-        archiveId: '',
-        archiveMode: '',
+        archiveRawFilePath: wr.relFile,
+        archiveId: archiveIdForAudit,
+        archiveMode: archiveUpsertOk ? 'upserted' : '',
       })
 
       // 仅返回相对路径；不暴露服务器绝对路径
@@ -1350,6 +1389,8 @@ export function registerResearchRoutes(app) {
         filename: wr.filename,
         filePath: wr.relFile,
         traceId,
+        rawMineArchiveUpserted: archiveUpsertOk,
+        rawMineArchiveId: archiveIdForAudit,
         ingestAudit: {
           relativeFilePath: wr.relFile,
           absoluteFilePath: wr.absFile,
@@ -1357,7 +1398,8 @@ export function registerResearchRoutes(app) {
           cwd: process.cwd(),
           dirname: __dirname,
           writeSucceededAt,
-          archiveRawFilePath: '',
+          archiveRawFilePath: wr.relFile,
+          archiveUpdated: archiveUpsertOk,
         },
       })
     } catch (e) {
@@ -1673,10 +1715,20 @@ export function registerResearchRoutes(app) {
       if (!jobId || !runId) {
         return bad(res, 400, 'invalid_params', 'jobId 与 runId 均不能为空。')
       }
-      // 新标签详情页等链路：OpenClaw listRuns 窗口外或 /content 会话失效时，仍可从已 ingest 的原矿档案取正文。
+      // 新标签详情页：避免误信 OpenClaw /content（404、SESSION_MISSING）。优先本机档案/落盘文件。
       try {
         const arch = await findRawMineArchiveByJobRun(jobId, runId)
-        const txt = arch && typeof arch.rawMarkdown === 'string' ? arch.rawMarkdown.trim() : ''
+        let txt =
+          arch && typeof arch.rawMarkdown === 'string' ? String(arch.rawMarkdown).trim() : ''
+        if (!txt && arch && typeof arch.rawFilePath === 'string' && arch.rawFilePath.trim()) {
+          const rel = String(arch.rawFilePath).trim()
+          try {
+            const abs = path.join(SERVER_DATA_DIR, rel.split('/').join(path.sep))
+            txt = String(await fs.readFile(abs, 'utf8') || '').trim()
+          } catch {
+            txt = ''
+          }
+        }
         if (txt) {
           const summary =
             arch && typeof arch.sourceSummary === 'string' && arch.sourceSummary.trim()
@@ -1688,9 +1740,34 @@ export function registerResearchRoutes(app) {
             runId,
             summary,
             content: txt,
-            contentSource: 'raw_mine_archive',
+            contentSource: arch?.rawMarkdown && String(arch.rawMarkdown).trim() ? 'raw_mine_archive' : 'raw_mine_archive_file',
             contentLength: txt.length,
           })
+        }
+      } catch {
+        /* fall through */
+      }
+      try {
+        const localJob = await getLocalResearchJob(jobId)
+        if (localJob) {
+          const execRun = String(localJob.execRunId || '').trim()
+          const rel = String(localJob.execRawFilePath || '').trim()
+          if (rel && runId && execRun === runId) {
+            const abs = path.join(SERVER_DATA_DIR, rel.split('/').join(path.sep))
+            const body = await fs.readFile(abs, 'utf8')
+            const diskTxt = String(body || '').trim()
+            if (diskTxt) {
+              return ok(res, {
+                ok: true,
+                jobId,
+                runId,
+                summary: String(localJob.lastSummary || '').trim(),
+                content: diskTxt,
+                contentSource: 'local_exec_raw_file',
+                contentLength: diskTxt.length,
+              })
+            }
+          }
         }
       } catch {
         /* fall through to Admin */
