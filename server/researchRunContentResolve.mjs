@@ -1,10 +1,26 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { homedir } from 'node:os'
 import { logExecEvent } from './execLog.mjs'
 import { setResearchRunBodyRelPath } from './researchRunBodyIndex.mjs'
 
 /**
- * 与 researchApi 内 buildLocalRawFolderStrategies 对齐：本机原矿 raw 目录候选。
+ * OpenClaw Agent 等写入的完整报告目录（绝对路径）。
+ * - 环境变量 `AGENT_REPORT_DIR`：显式指定根目录。
+ * - 未设置时：`<用户主目录>/.learnings`（`os.homedir()`，跨平台）。
+ */
+function resolveAgentReportRootAbs() {
+  const fromEnv = String(process.env.AGENT_REPORT_DIR || '').trim()
+  if (fromEnv) return path.resolve(fromEnv)
+  return path.resolve(path.join(homedir(), '.learnings'))
+}
+
+/**
+ * 扫描候选目录：
+ * - `rel`：相对 `serverDataDir` 的 `research_projects/.../raw`（及历史兼容路径）。
+ * - `absDir`：Agent 报告根（绝对路径），与 Story Forge 数据目录分离。
+ *
+ * @returns {({ key: string, rel: string } | { key: string, absDir: string })[]}
  */
 function buildLocalRawFolderStrategies(saveDir, jobId, openclawJobId) {
   const flatRaw = path.join('research_projects', saveDir, 'raw')
@@ -20,6 +36,10 @@ function buildLocalRawFolderStrategies(saveDir, jobId, openclawJobId) {
       rel: path.join('research_projects', saveDir, 'jobs', ocid, 'raw'),
     })
   }
+  strategies.push({
+    key: 'agent_report',
+    absDir: resolveAgentReportRootAbs(),
+  })
   return strategies
 }
 
@@ -69,7 +89,7 @@ function isRawScanDebugEnabled() {
 }
 
 /**
- * 本地 raw 目录扫描 + mtime 兜底（仅本机 serverDataDir 下 research_projects）。
+ * 本地 raw + Agent 报告目录扫描 + mtime 兜底。
  * @returns {Promise<{ ok: true, data: Record<string, unknown> } | null>}
  */
 async function scanRawDir(ctx) {
@@ -84,7 +104,10 @@ async function scanRawDir(ctx) {
   let scanFileCount = 0
   let scanDirCount = 0
   for (const s of strategies) {
-    const absDir = absFromRel(serverDataDir, s.rel)
+    const isAgent = 'absDir' in s && typeof s.absDir === 'string' && String(s.absDir).trim()
+    const absDir = isAgent ? path.resolve(s.absDir) : absFromRel(serverDataDir, s.rel)
+    const baseRoot = isAgent ? path.resolve(s.absDir) : path.resolve(String(serverDataDir || ''))
+    const sourceDir = isAgent ? 'agent_report' : 'raw'
     let names = []
     try {
       names = await fs.readdir(absDir)
@@ -95,19 +118,20 @@ async function scanRawDir(ctx) {
       (n) =>
         n.toLowerCase().endsWith('.md') && !n.includes('..') && !n.includes('/') && !n.includes('\\'),
     )
-    dlog('target dir:', absDir, 'files found:', mdNames.length)
+    dlog('target dir:', absDir, 'source_dir:', sourceDir, 'files found:', mdNames.length)
     scanDirCount += 1
     for (const n of mdNames) {
       const absFile = path.join(absDir, n)
       try {
-        const baseRoot = path.resolve(String(serverDataDir || ''))
         const resolvedFile = path.resolve(absFile)
         if (!resolvedFile.startsWith(baseRoot + path.sep) && resolvedFile !== baseRoot) continue
         const st = await fs.stat(absFile)
         if (!st.isFile()) continue
-        dlog('checking', n, 'mtime:', st.mtimeMs, 'size:', st.size)
-        const relPosix = path.join(s.rel, n).replace(/\\/g, '/')
-        candidates.push({ abs: absFile, rel: relPosix, mtime: st.mtimeMs })
+        dlog('checking', n, 'mtime:', st.mtimeMs, 'size:', st.size, 'source_dir:', sourceDir)
+        const relPosix = isAgent
+          ? path.join('agent_report', n).replace(/\\/g, '/')
+          : path.join(s.rel, n).replace(/\\/g, '/')
+        candidates.push({ abs: absFile, rel: relPosix, mtime: st.mtimeMs, sourceDir })
         scanFileCount += 1
       } catch {
         /* */
@@ -133,10 +157,11 @@ async function scanRawDir(ctx) {
         logContentSource(j, r, 'local_file', {
           contentLength: diskTxt.length,
           localRel: c.rel,
+          source_dir: c.sourceDir,
           via: matchedByFrontMatter ? 'raw_dir_scan_front_matter' : 'raw_dir_scan',
         })
         try {
-          await setResearchRunBodyRelPath(j, r, c.rel)
+          if (c.sourceDir === 'raw') await setResearchRunBodyRelPath(j, r, c.rel)
         } catch {
           /* */
         }
@@ -189,11 +214,12 @@ async function scanRawDir(ctx) {
             logContentSource(j, r, 'local_file', {
               contentLength: diskTxt.length,
               localRel: best.rel,
+              source_dir: best.sourceDir,
               via: 'raw_dir_scan_mtime_close',
               diffMs: bestDiff,
             })
             try {
-              await setResearchRunBodyRelPath(j, r, best.rel)
+              if (best.sourceDir === 'raw') await setResearchRunBodyRelPath(j, r, best.rel)
             } catch {
               /* */
             }
@@ -227,10 +253,11 @@ async function scanRawDir(ctx) {
           logContentSource(j, r, 'local_file', {
             contentLength: diskTxt.length,
             localRel: newest.rel,
+            source_dir: newest.sourceDir,
             via: 'raw_dir_scan_mtime_latest',
           })
           try {
-            await setResearchRunBodyRelPath(j, r, newest.rel)
+            if (newest.sourceDir === 'raw') await setResearchRunBodyRelPath(j, r, newest.rel)
           } catch {
             /* */
           }
