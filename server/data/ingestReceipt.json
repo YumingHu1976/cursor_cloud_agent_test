@@ -58,6 +58,48 @@
       "archiveRawFilePath": "",
       "archiveId": "",
       "archiveMode": ""
+    },
+    "1870e494-898c-4790-951f-745adeed9a0b": {
+      "traceId": "oc_exec_1776341030545_k0kaki",
+      "receivedAt": "2026-04-16T12:06:18.456Z",
+      "source": "openclaw_push",
+      "runId": "c3fcc92a-7ea4-43ea-8b27-02c7a35afb7c",
+      "presetKey": "",
+      "contentLength": 2321,
+      "status": "failed",
+      "phase": "request_received",
+      "errorCode": "invalid_body",
+      "errorMessage": "presetKey 不能为空。",
+      "jobId": "1870e494-898c-4790-951f-745adeed9a0b",
+      "updatedAt": "2026-04-16T12:06:18.457Z"
+    },
+    "b1292f71-4859-4ebe-a05c-7df485a1af44": {
+      "traceId": "oc_exec_1776427527990_0uschq",
+      "receivedAt": "2026-04-17T12:07:44.510Z",
+      "source": "openclaw_push",
+      "runId": "55ae1df4-7eba-497f-80a0-57ea6fe86add",
+      "presetKey": "",
+      "contentLength": 2488,
+      "status": "failed",
+      "phase": "request_received",
+      "errorCode": "invalid_body",
+      "errorMessage": "presetKey 不能为空。",
+      "jobId": "b1292f71-4859-4ebe-a05c-7df485a1af44",
+      "updatedAt": "2026-04-17T12:07:44.511Z"
+    },
+    "349c0f90-e8d9-4a69-b099-7ed929090618": {
+      "traceId": "oc_exec_1776338247562_tgo516",
+      "receivedAt": "2026-04-16T11:18:53.069Z",
+      "source": "openclaw_push",
+      "runId": "c3e9c568-61f2-4c16-9743-38286ee823bc",
+      "presetKey": "",
+      "contentLength": 1162,
+      "status": "failed",
+      "phase": "request_received",
+      "errorCode": "invalid_body",
+      "errorMessage": "presetKey 不能为空。",
+      "jobId": "349c0f90-e8d9-4a69-b099-7ed929090618",
+      "updatedAt": "2026-04-16T11:18:53.070Z"
     }
   }
 }
