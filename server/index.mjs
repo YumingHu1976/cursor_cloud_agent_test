@@ -2,6 +2,7 @@ import express from 'express'
 import dotenv from 'dotenv'
 import OpenAI from 'openai'
 import path from 'node:path'
+import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import http from 'node:http'
 import { createMiningStorage } from './miningStorage.mjs'
@@ -18,6 +19,30 @@ import {
 dotenv.config()
 // 让进程环境变量优先，避免被 .env.local 覆盖（便于本地联调时临时注入 OPENCLAW_* 等变量）
 dotenv.config({ path: '.env.local', override: false })
+
+function hasEnvValue(v) {
+  return String(v || '').trim().length > 0
+}
+
+function printConfigHints() {
+  const hasLocal = fs.existsSync(path.resolve('.env.local'))
+  const hasLocalExample = fs.existsSync(path.resolve('.env.local.example'))
+  const apiKey = String(process.env.DASHSCOPE_API_KEY || process.env.BAILIAN_API_KEY || '').trim()
+
+  if (!apiKey) {
+    // eslint-disable-next-line no-console
+    console.warn('[storyforge][config] 缺少 LLM API Key：DASHSCOPE_API_KEY（或 BAILIAN_API_KEY）')
+    // eslint-disable-next-line no-console
+    console.warn('[storyforge][config] 修复：请在项目根目录配置 .env.local（不要提交到 git）')
+    if (!hasLocal && hasLocalExample) {
+      // eslint-disable-next-line no-console
+      console.warn('[storyforge][config] 建议：复制 .env.local.example → .env.local，然后填写真实 key')
+    } else if (!hasLocal) {
+      // eslint-disable-next-line no-console
+      console.warn('[storyforge][config] 提示：仓库已提供 .env.example / .env.local.example 作为模板')
+    }
+  }
+}
 
 const app = express()
 app.use(express.json({ limit: '1mb' }))
@@ -316,11 +341,29 @@ app.get(/.*/, (_req, res) => {
 })
 
 const server = http.createServer(app)
+server.on('error', (err) => {
+  const code = err && typeof err === 'object' ? String(err.code || '') : ''
+  if (code === 'EADDRINUSE') {
+    // eslint-disable-next-line no-console
+    console.error(
+      `[storyforge][start] 端口被占用：${host}:${port}。请修改 .env.local 中的 STORYFORGE_SERVER_PORT（或 PORT），或停止占用该端口的进程后重试。`,
+    )
+    process.exit(1)
+  }
+  if (code === 'EACCES') {
+    // eslint-disable-next-line no-console
+    console.error(
+      `[storyforge][start] 无权限监听端口：${host}:${port}。请使用更高端口（例如 8787）或提升权限后重试。`,
+    )
+    process.exit(1)
+  }
+})
 server.listen(port, host, () => {
   // eslint-disable-next-line no-console
   console.log(`[storyforge] server listening on http://${host}:${port}`)
   // eslint-disable-next-line no-console
   console.log(`[storyforge] mining store path: ${miningStore.filePath}`)
+  printConfigHints()
 })
 
 const DEFAULT_DASHSCOPE_BASE_URL =
