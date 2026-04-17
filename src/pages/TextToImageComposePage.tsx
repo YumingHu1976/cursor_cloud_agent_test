@@ -315,6 +315,10 @@ export function TextToImageComposePage(props: { onBackToForge: () => void; onOpe
   const toggle = (d: TextToImagePromptDimension, id: string) => {
     setSel((prev) => {
       const cur = Array.isArray(prev[d]) ? prev[d]! : []
+      if (d === 'subject' && !cur.includes(id) && cur.length >= 2) {
+        alert('主体建议保持简洁（1-2个）')
+        return prev
+      }
       const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]
       return { ...prev, [d]: next }
     })
@@ -976,6 +980,12 @@ export function TextToImageComposePage(props: { onBackToForge: () => void; onOpe
                     </button>
                   </div>
                 </div>
+                {d === 'subject' ? (
+                  <div className="mt-2 text-[11px] text-white/60">主体：只填写“是谁/是什么”（不要写外观细节）</div>
+                ) : null}
+                {d === 'details' ? (
+                  <div className="mt-2 text-[11px] text-white/60">细节：外观 / 表情 / 身材 / 穿搭 / 气质</div>
+                ) : null}
 
                 <div className="mt-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">

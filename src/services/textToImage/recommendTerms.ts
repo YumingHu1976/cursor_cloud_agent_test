@@ -95,7 +95,19 @@ export function recommendTerms(
       // exclude 过滤
       if (excluded.length && matchesAny(name, excluded)) return null
       // include 加权（命中任何 include term）
-      const boosted = included.length && matchesAny(name, included) ? score * 1.5 : score
+      let boosted = included.length && matchesAny(name, included) ? score * 1.5 : score
+
+      // subject 推荐净化：短词优先，长描述降权，且 usage_count 越高越优先
+      if (t?.dimension === 'subject') {
+        const len = String(name || '').trim().length
+        boosted *= len > 4 ? 0.4 : 1.2
+        const usage = Number(t.usage_count || 0)
+        boosted *= 1 + Math.log(usage + 1) / 4
+      }
+
+      // details 推荐增强：更鼓励共现组合
+      if (t?.dimension === 'details') boosted *= 1.15
+
       return { termId, score: boosted }
     })
     .filter((x): x is RecommendedTerm => Boolean(x))

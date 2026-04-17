@@ -267,6 +267,111 @@ export const promptDimensionTermRepo = {
   },
 }
 
+// =============================================================================
+// text_to_image 迁移：subject 语义净化（v2）
+// - 将错误 subject（外观/表情/穿搭等）迁移到 details
+// - 补齐基础 subject 词
+// - 只执行一次（localStorage 标记）
+// =============================================================================
+
+const TEXT_TO_IMAGE_MIGRATION_V2_KEY = 'text_to_image_migration_v2_subject_split_done'
+
+function subjectLooksLikeDetails(name: string) {
+  const s = String(name || '').trim()
+  if (!s) return false
+  // 轻量关键词命中：只要混入这些外观/表情/穿搭/身材描述，就判定应属于 details
+  const needles = [
+    '发',
+    '长发',
+    '短发',
+    '表情',
+    '眼神',
+    '身材',
+    '腿',
+    '身高',
+    '肤',
+    '皮肤',
+    '穿',
+    '衣',
+    '裙',
+    '鞋',
+    '曲线',
+    '比例',
+  ]
+  return needles.some((k) => k && s.includes(k))
+}
+
+export function migrateSubjectTermsToDetails() {
+  try {
+    if (localStorage.getItem(TEXT_TO_IMAGE_MIGRATION_V2_KEY) === 'true') return { ok: true, moved: 0, addedBase: 0 }
+
+    let raw: unknown = []
+    try {
+      raw = JSON.parse(localStorage.getItem(promptDimensionTermRepo.storageKey) || '[]')
+    } catch {
+      raw = []
+    }
+
+    const now = nowIso()
+    const terms = promptDimensionTermRepo.normalizeList(raw)
+    let moved = 0
+
+    const next = terms.map((t) => {
+      if (t.dimension !== 'subject') return t
+      if (!subjectLooksLikeDetails(t.name)) return t
+      moved += 1
+      return { ...t, dimension: 'details' as const, updated_at: now }
+    })
+
+    // 补齐基础主体词（若不存在则新增）
+    const baseSubjects = ['美女', '少女', '男生', '儿童', '猫', '狗', '仓鼠', '机器人', '机甲', '产品']
+    const has = new Set(next.filter((t) => t.dimension === 'subject').map((t) => normalizePromptTermName(t.name)))
+    let addedBase = 0
+    let final = next
+    for (const name of baseSubjects) {
+      const nm = normalizePromptTermName(name)
+      if (!nm || has.has(nm)) continue
+      const shell = promptDimensionTermRepo.createEmpty('subject')
+      const term: PromptDimensionTerm = {
+        ...shell,
+        name: nm,
+        dimension: 'subject',
+        source: 'manual',
+        weight: 1,
+        usage_count: 0,
+        active: true,
+        created_at: now,
+        updated_at: now,
+      }
+      final = [term, ...final]
+      has.add(nm)
+      addedBase += 1
+    }
+
+    try {
+      localStorage.setItem(promptDimensionTermRepo.storageKey, JSON.stringify(final))
+      localStorage.setItem(TEXT_TO_IMAGE_MIGRATION_V2_KEY, 'true')
+      localStorage.setItem('text_to_image_migration_v2_subject_split_stats', JSON.stringify({ moved, addedBase, at: now }))
+    } catch {
+      /* ignore */
+    }
+
+    // eslint-disable-next-line no-console
+    console.info('[text_to_image][migration] subject→details done', { moved, addedBase })
+    return { ok: true, moved, addedBase }
+  } catch {
+    return { ok: false, moved: 0, addedBase: 0 }
+  }
+}
+
+// 在前端首次加载 repos 模块时触发一次迁移（幂等 + 标记）
+try {
+  // localStorage 仅在浏览器环境存在
+  if (typeof localStorage !== 'undefined') migrateSubjectTermsToDetails()
+} catch {
+  // ignore
+}
+
 export const promptDimensionRecordRepo = {
   storageKey: 'storyforge.promptDimensionRecords.v1',
   createEmpty(original_prompt: string): PromptDimensionRecord {
