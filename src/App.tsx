@@ -35,6 +35,12 @@ import {
 import { MINING_PRESET_OPEN_KEY, readMiningPresetKeyFromUrlSearch } from './lib/miningPresetDeepLink'
 import { ResearchJobsPage } from './pages/ResearchJobsPage'
 import { ResearchTopicCandidatesPage } from './pages/ResearchTopicCandidatesPage'
+import { TextToImageAutoGeneratePage } from './pages/TextToImageAutoGeneratePage'
+import { TextToImageComposePage } from './pages/TextToImageComposePage'
+import { TextToImageSplitPage } from './pages/TextToImageSplitPage'
+import { TextToImageTermsPage } from './pages/TextToImageTermsPage'
+import { TextToImageHistoryPage } from './pages/TextToImageHistoryPage'
+import { TextToImageSettingsPage } from './pages/TextToImageSettingsPage'
 
 type PromptArchiveNav = { mode: 'list' } | { mode: 'detail'; id: string }
 type RawMineArchiveNav = { mode: 'list' } | { mode: 'detail'; id: string }
@@ -100,6 +106,42 @@ export default function App() {
             id: 'promptArchives',
             label: 'Prompt 档案库',
             description: '原始 Prompt 本地归档、结构拆解、进入单维提炼',
+          },
+        ],
+      },
+      {
+        id: 'grp-text-to-image',
+        label: '文生图',
+        items: [
+          {
+            id: 'textToImageTerms',
+            label: '提示词库管理',
+            description: 'prompt.dimension.term：按 7 维管理提示词库（可启停/权重/使用次数）',
+          },
+          {
+            id: 'textToImageSplit',
+            label: 'Prompt 拆解',
+            description: '输入完整 prompt → LLM 拆解为 7 维 JSON → 记录与入库',
+          },
+          {
+            id: 'textToImageCompose',
+            label: 'Prompt 拼接',
+            description: '7 维多选 → 实时 Preview → 一键复制',
+          },
+          {
+            id: 'textToImageAuto',
+            label: '自动生成',
+            description: '只输入主体（subject）→ LLM 自动补齐 7 维 → 生成并入库',
+          },
+          {
+            id: 'textToImageHistory',
+            label: '出图记录',
+            description: 'RenderSnapshot：历史生成快照、复制、删除与一键复用',
+          },
+          {
+            id: 'textToImageSettings',
+            label: '设置',
+            description: '推荐数、默认风格、导入策略与一键成图默认参数',
           },
         ],
       },
@@ -338,6 +380,30 @@ export default function App() {
         )}
         {active === 'forgeRules' && (
           <ForgeRulesPage onBackToForge={() => setActive('forge')} />
+        )}
+        {active === 'textToImageTerms' && (
+          <TextToImageTermsPage onBackToForge={() => setActive('forge')} />
+        )}
+        {active === 'textToImageSplit' && (
+          <TextToImageSplitPage onBackToForge={() => setActive('forge')} />
+        )}
+        {active === 'textToImageCompose' && (
+          <TextToImageComposePage
+            onBackToForge={() => setActive('forge')}
+            onOpenHistory={() => setActive('textToImageHistory')}
+          />
+        )}
+        {active === 'textToImageAuto' && (
+          <TextToImageAutoGeneratePage onBackToForge={() => setActive('forge')} />
+        )}
+        {active === 'textToImageHistory' && (
+          <TextToImageHistoryPage
+            onBackToForge={() => setActive('forge')}
+            onOpenCompose={() => setActive('textToImageCompose')}
+          />
+        )}
+        {active === 'textToImageSettings' && (
+          <TextToImageSettingsPage onBackToForge={() => setActive('forge')} />
         )}
         {active === 'miningPresets' && (
           <MiningPresetsPage

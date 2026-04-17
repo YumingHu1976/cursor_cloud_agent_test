@@ -9,6 +9,15 @@ import type {
   DecompositionResult,
   PromptArchive,
   PromptArchiveDecomposition,
+  PromptDimensionRecord,
+  PromptDimensionRelation,
+  PromptDimensionTerm,
+  PromptDimensionTermSource,
+  TextToImagePromptDimension,
+  RenderSnapshot,
+  RenderConfig,
+  JimengParams,
+  TextToImageSettings,
   DimensionRefinement,
   RefinementDimension,
   RuleCandidateDraft,
@@ -16,6 +25,9 @@ import type {
   TemplateCandidateDraft,
   DraftStatus,
 } from '../domain/models'
+import { normalizeRenderConfig } from '../services/textToImage/renderEngine'
+import { normalizeJimengParams } from '../services/textToImage/engineAdapters/jimengAdapter'
+import { STYLE_PRESETS } from '../services/textToImage/stylePresets'
 
 function nowIso() {
   return new Date().toISOString()
@@ -26,6 +38,50 @@ function newId() {
     return (crypto as any).randomUUID()
   }
   return `id_${Math.random().toString(16).slice(2)}_${Date.now()}`
+}
+
+export const TEXT_TO_IMAGE_DIMENSIONS: TextToImagePromptDimension[] = [
+  'style',
+  'perspective',
+  'subject',
+  'background',
+  'details',
+  'lighting',
+  'quality',
+]
+
+export function normalizePromptTermName(raw: unknown) {
+  const s = String(raw ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/^["']|["']$/g, '')
+  // 允许用户写入权重语法/短语；这里只做最小清洗
+  return s.replace(/^[,\s]+|[,\s]+$/g, '').trim()
+}
+
+export function promptTermKey(dimension: TextToImagePromptDimension, name: string) {
+  return `${dimension}::${normalizePromptTermName(name).toLowerCase()}`
+}
+
+/**
+ * score = weight * log(usage_count + 1)
+ * - 用于展示排序与推荐排序
+ */
+export function promptTermScore(weight: number, usage_count: number) {
+  const w = Number(weight)
+  const u = Number(usage_count)
+  const ww = Number.isFinite(w) ? w : 1
+  const uu = Number.isFinite(u) ? Math.max(0, u) : 0
+  return ww * Math.log(uu + 1)
+}
+
+function normalizePromptDimension(v: any): TextToImagePromptDimension {
+  const s = String(v ?? '').trim()
+  return (TEXT_TO_IMAGE_DIMENSIONS.includes(s as any) ? s : 'subject') as TextToImagePromptDimension
+}
+
+function normalizePromptTermSource(v: any): PromptDimensionTermSource {
+  return v === 'ai_split' || v === 'ai_generate' || v === 'ai_enhance' || v === 'manual' ? v : 'manual'
 }
 
 export const agentProfileRepo = {
@@ -167,6 +223,450 @@ export const promptTemplateRepo = {
 
 export const selectedIdsRepo = {
   storageKey: 'storyforge.selectedIds.v1',
+}
+
+export const promptDimensionTermRepo = {
+  storageKey: 'storyforge.promptDimensionTerms.v1',
+  createEmpty(dimension: TextToImagePromptDimension = 'subject'): PromptDimensionTerm {
+    const t = nowIso()
+    return {
+      id: newId(),
+      name: '',
+      dimension,
+      weight: 1,
+      usage_count: 0,
+      source: 'manual',
+      active: true,
+      created_at: t,
+      updated_at: t,
+    }
+  },
+  normalize(raw: any): PromptDimensionTerm {
+    const t = nowIso()
+    const created = typeof raw?.created_at === 'string' ? raw.created_at : t
+    const updated = typeof raw?.updated_at === 'string' ? raw.updated_at : created
+    const weightNum = Number(raw?.weight)
+    const usageNum = Number(raw?.usage_count)
+    return {
+      id: typeof raw?.id === 'string' ? raw.id : newId(),
+      name: normalizePromptTermName(raw?.name),
+      dimension: normalizePromptDimension(raw?.dimension),
+      weight: Number.isFinite(weightNum) ? weightNum : 1,
+      usage_count: Number.isFinite(usageNum) ? Math.max(0, Math.floor(usageNum)) : 0,
+      source: normalizePromptTermSource(raw?.source),
+      active: typeof raw?.active === 'boolean' ? raw.active : true,
+      is_ai_generated: typeof raw?.is_ai_generated === 'boolean' ? raw.is_ai_generated : undefined,
+      is_style_locked: typeof raw?.is_style_locked === 'boolean' ? raw.is_style_locked : undefined,
+      created_at: created,
+      updated_at: updated,
+    }
+  },
+  normalizeList(list: any): PromptDimensionTerm[] {
+    const arr = Array.isArray(list) ? list : []
+    return arr.map((x) => this.normalize(x))
+  },
+}
+
+export const promptDimensionRecordRepo = {
+  storageKey: 'storyforge.promptDimensionRecords.v1',
+  createEmpty(original_prompt: string): PromptDimensionRecord {
+    const t = nowIso()
+    return {
+      id: newId(),
+      original_prompt: String(original_prompt || '').trim(),
+      style_text: '',
+      perspective_text: '',
+      subject_text: '',
+      background_text: '',
+      details_text: '',
+      lighting_text: '',
+      quality_text: '',
+      created_at: t,
+      updated_at: t,
+    }
+  },
+  normalize(raw: any): PromptDimensionRecord {
+    const t = nowIso()
+    const created = typeof raw?.created_at === 'string' ? raw.created_at : t
+    const updated = typeof raw?.updated_at === 'string' ? raw.updated_at : created
+    const str = (k: string) => String(raw?.[k] ?? '').trim()
+    return {
+      id: typeof raw?.id === 'string' ? raw.id : newId(),
+      original_prompt: str('original_prompt'),
+      style_text: str('style_text'),
+      perspective_text: str('perspective_text'),
+      subject_text: str('subject_text'),
+      background_text: str('background_text'),
+      details_text: str('details_text'),
+      lighting_text: str('lighting_text'),
+      quality_text: str('quality_text'),
+      created_at: created,
+      updated_at: updated,
+    }
+  },
+  normalizeList(list: any): PromptDimensionRecord[] {
+    const arr = Array.isArray(list) ? list : []
+    return arr.map((x) => this.normalize(x))
+  },
+}
+
+function relationKey(a: string, b: string) {
+  const aa = String(a || '').trim()
+  const bb = String(b || '').trim()
+  if (!aa || !bb || aa === bb) return ''
+  return aa < bb ? `${aa}::${bb}` : `${bb}::${aa}`
+}
+
+export const promptDimensionRelationRepo = {
+  storageKey: 'storyforge.promptDimensionRelations.v1',
+  normalize(raw: any): PromptDimensionRelation {
+    const t = nowIso()
+    const a = typeof raw?.term_a_id === 'string' ? raw.term_a_id.trim() : ''
+    const b = typeof raw?.term_b_id === 'string' ? raw.term_b_id.trim() : ''
+    const k = relationKey(a, b)
+    const [aa, bb] = k ? k.split('::') : [a, b]
+    const c = Number(raw?.co_occurrence)
+    return {
+      id: typeof raw?.id === 'string' ? raw.id : newId(),
+      term_a_id: aa || '',
+      term_b_id: bb || '',
+      co_occurrence: Number.isFinite(c) ? Math.max(0, Math.floor(c)) : 0,
+      updated_at: typeof raw?.updated_at === 'string' ? raw.updated_at : t,
+    }
+  },
+  normalizeList(list: any): PromptDimensionRelation[] {
+    const arr = Array.isArray(list) ? list : []
+    return arr.map((x) => this.normalize(x)).filter((r) => r.term_a_id && r.term_b_id && r.term_a_id !== r.term_b_id)
+  },
+  /**
+   * 同一次出现的 termIds，两两共现 +1（无向边）
+   */
+  learnCooccurrence(prev: PromptDimensionRelation[], termIds: string[]) {
+    const ids = Array.from(new Set((Array.isArray(termIds) ? termIds : []).map((x) => String(x || '').trim()).filter(Boolean)))
+    if (ids.length < 2) return prev
+    const now = nowIso()
+    const next = this.normalizeList(prev)
+    const idxByKey = new Map<string, number>()
+    for (let i = 0; i < next.length; i++) {
+      idxByKey.set(relationKey(next[i].term_a_id, next[i].term_b_id), i)
+    }
+    for (let i = 0; i < ids.length; i++) {
+      for (let j = i + 1; j < ids.length; j++) {
+        const k = relationKey(ids[i], ids[j])
+        if (!k) continue
+        const idx = idxByKey.get(k)
+        if (idx === undefined) {
+          const [a, b] = k.split('::')
+          next.push({ id: newId(), term_a_id: a, term_b_id: b, co_occurrence: 1, updated_at: now })
+          idxByKey.set(k, next.length - 1)
+        } else {
+          const cur = next[idx]
+          next[idx] = { ...cur, co_occurrence: cur.co_occurrence + 1, updated_at: now }
+        }
+      }
+    }
+    return next
+  },
+}
+
+export const renderSnapshotRepo = {
+  storageKey: 'text_to_image_render_snapshots',
+  normalize(raw: any): RenderSnapshot {
+    const t = nowIso()
+    const created = typeof raw?.created_at === 'string' ? raw.created_at : t
+    const updated = typeof raw?.updated_at === 'string' ? raw.updated_at : created
+    const id = typeof raw?.id === 'string' && raw.id.trim() ? raw.id.trim() : newId()
+    const prompt = typeof raw?.prompt === 'string' ? raw.prompt : String(raw?.prompt ?? '')
+    const note = typeof raw?.note === 'string' ? raw.note : ''
+    const selected_term_ids = Array.isArray(raw?.selected_term_ids)
+      ? raw.selected_term_ids.filter((x: any) => typeof x === 'string' && x.trim()).map((x: string) => x.trim())
+      : []
+    const style_preset_id =
+      typeof raw?.style_preset_id === 'string'
+        ? raw.style_preset_id.trim() || null
+        : raw?.style_preset_id === null
+          ? null
+          : null
+    const scene_type =
+      raw?.scene_type === 'portrait' ||
+      raw?.scene_type === 'landscape' ||
+      raw?.scene_type === 'product' ||
+      raw?.scene_type === 'general'
+        ? raw.scene_type
+        : undefined
+
+    const config: RenderConfig = normalizeRenderConfig(raw?.config)
+    const engine_params: JimengParams = normalizeJimengParams(raw?.engine_params, config)
+    const inferredScene = scene_type || config.scenario || 'general'
+
+    const is_favorite = typeof raw?.is_favorite === 'boolean' ? raw.is_favorite : false
+    const tagsRaw = Array.isArray(raw?.tags) ? raw.tags : []
+    const tagsClean: string[] = tagsRaw
+      .filter((x: any) => typeof x === 'string')
+      .map((x: string) => x.trim())
+      .filter(Boolean)
+    const tags: string[] = Array.from(new Set(tagsClean))
+
+    const last_edited_at =
+      typeof raw?.last_edited_at === 'string' && raw.last_edited_at.trim()
+        ? raw.last_edited_at
+        : raw?.last_edited_at === null
+          ? null
+          : null
+    const parent_snapshot_id =
+      typeof raw?.parent_snapshot_id === 'string'
+        ? raw.parent_snapshot_id.trim() || null
+        : raw?.parent_snapshot_id === null
+          ? null
+          : null
+
+    const is_template = typeof raw?.is_template === 'boolean' ? raw.is_template : false
+
+    return {
+      id,
+      created_at: created,
+      updated_at: updated,
+      prompt: String(prompt || '').trim(),
+      config,
+      engine_params,
+      selected_term_ids,
+      style_preset_id,
+      scene_type: inferredScene,
+      note,
+      is_favorite,
+      tags,
+      last_edited_at,
+      parent_snapshot_id,
+      is_template,
+    }
+  },
+  normalizeList(list: any): RenderSnapshot[] {
+    const arr = Array.isArray(list) ? list : []
+    const normalized = arr.map((x) => this.normalize(x))
+    normalized.sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
+    return normalized
+  },
+  list(): RenderSnapshot[] {
+    try {
+      const raw = JSON.parse(localStorage.getItem(this.storageKey) || '[]')
+      return this.normalizeList(raw)
+    } catch {
+      return []
+    }
+  },
+  get(id: string): RenderSnapshot | null {
+    const k = String(id || '').trim()
+    if (!k) return null
+    return this.list().find((x) => x.id === k) ?? null
+  },
+  upsert(item: RenderSnapshot): RenderSnapshot {
+    const next = this.normalize(item)
+    const list = this.list()
+    const exists = list.some((x) => x.id === next.id)
+    const merged = exists
+      ? list.map((x) => (x.id === next.id ? { ...x, ...next, updated_at: nowIso() } : x))
+      : [{ ...next, created_at: next.created_at || nowIso(), updated_at: nowIso() }, ...list]
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify(merged))
+    } catch {
+      /* ignore */
+    }
+    return next
+  },
+  remove(id: string) {
+    const k = String(id || '').trim()
+    if (!k) return
+    const list = this.list().filter((x) => x.id !== k)
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify(list))
+    } catch {
+      /* ignore */
+    }
+  },
+  clear() {
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify([]))
+    } catch {
+      /* ignore */
+    }
+  },
+}
+
+export const textToImageComposeRestoreRepo = {
+  storageKey: 'text_to_image_compose_restore_payload',
+  read(): { selected_term_ids: string[]; style_preset_id: string | null } | null {
+    try {
+      const raw = JSON.parse(localStorage.getItem(this.storageKey) || 'null')
+      if (!raw || typeof raw !== 'object') return null
+      const ids = Array.isArray((raw as any).selected_term_ids)
+        ? (raw as any).selected_term_ids.filter((x: any) => typeof x === 'string' && x.trim()).map((x: string) => x.trim())
+        : []
+      const style =
+        typeof (raw as any).style_preset_id === 'string'
+          ? (raw as any).style_preset_id.trim() || null
+          : (raw as any).style_preset_id === null
+            ? null
+            : null
+      return { selected_term_ids: ids, style_preset_id: style }
+    } catch {
+      return null
+    }
+  },
+  write(payload: { selected_term_ids: string[]; style_preset_id: string | null }) {
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify(payload))
+    } catch {
+      /* ignore */
+    }
+  },
+  clear() {
+    try {
+      localStorage.removeItem(this.storageKey)
+    } catch {
+      /* ignore */
+    }
+  },
+}
+
+export const textToImageHistoryFilterRepo = {
+  storageKey: 'text_to_image_history_filter_payload',
+  read(): { tag?: string } | null {
+    try {
+      const raw = JSON.parse(localStorage.getItem(this.storageKey) || 'null')
+      if (!raw || typeof raw !== 'object') return null
+      const tag = typeof (raw as any).tag === 'string' ? (raw as any).tag.trim() : ''
+      return tag ? { tag } : null
+    } catch {
+      return null
+    }
+  },
+  write(payload: { tag: string }) {
+    const tag = String(payload?.tag || '').trim()
+    if (!tag) return
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify({ tag }))
+    } catch {
+      /* ignore */
+    }
+  },
+  clear() {
+    try {
+      localStorage.removeItem(this.storageKey)
+    } catch {
+      /* ignore */
+    }
+  },
+}
+
+export const textToImageTemplateRepo = {
+  storageKey: 'text_to_image_template_payload',
+  read(): { prompt: string; config: RenderConfig } | null {
+    try {
+      const raw = JSON.parse(localStorage.getItem(this.storageKey) || 'null')
+      if (!raw || typeof raw !== 'object') return null
+      const prompt = typeof (raw as any).prompt === 'string' ? (raw as any).prompt : String((raw as any).prompt ?? '')
+      const config = normalizeRenderConfig((raw as any).config)
+      return { prompt: String(prompt || ''), config }
+    } catch {
+      return null
+    }
+  },
+  write(payload: { prompt: string; config: RenderConfig }) {
+    try {
+      localStorage.setItem(
+        this.storageKey,
+        JSON.stringify({
+          prompt: String(payload?.prompt || ''),
+          config: payload?.config ?? {},
+        }),
+      )
+    } catch {
+      /* ignore */
+    }
+  },
+  clear() {
+    try {
+      localStorage.removeItem(this.storageKey)
+    } catch {
+      /* ignore */
+    }
+  },
+}
+
+function defaultTextToImageSettings(): TextToImageSettings {
+  return {
+    recommendTopN: 5,
+    templateRecommendTopN: 5,
+    defaultStylePresetId: null,
+    templateImportStrategy: 'skip',
+    defaultRenderConfig: {
+      scenario: 'general',
+      aspectRatio: '3:4',
+      styleStrength: 60,
+      detailStrength: 70,
+      constraintStrength: 50,
+    },
+  }
+}
+
+function normalizeTextToImageSettings(input: unknown): TextToImageSettings {
+  const d = defaultTextToImageSettings()
+  const obj = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+  const n1 = Number((obj as any).recommendTopN)
+  const n2 = Number((obj as any).templateRecommendTopN)
+  const recommendTopN = Number.isFinite(n1) ? Math.max(1, Math.min(20, Math.floor(n1))) : d.recommendTopN
+  const templateRecommendTopN = Number.isFinite(n2) ? Math.max(1, Math.min(10, Math.floor(n2))) : d.templateRecommendTopN
+
+  const presetRaw = typeof (obj as any).defaultStylePresetId === 'string' ? String((obj as any).defaultStylePresetId).trim() : ''
+  const knownIds = new Set(STYLE_PRESETS.map((p) => p.id))
+  const defaultStylePresetId = presetRaw && knownIds.has(presetRaw) ? presetRaw : null
+
+  const strat = (obj as any).templateImportStrategy
+  const templateImportStrategy: TextToImageSettings['templateImportStrategy'] =
+    strat === 'keep_newer' || strat === 'overwrite' || strat === 'skip' ? strat : d.templateImportStrategy
+
+  const rcObj = (obj as any).defaultRenderConfig
+  const rc = normalizeRenderConfig(rcObj)
+  const scenario = rc.scenario
+  const aspectRatio = rc.aspectRatio
+  const styleStrength = Math.max(0, Math.min(100, rc.styleStrength))
+  const detailStrength = Math.max(0, Math.min(100, rc.detailStrength))
+  const constraintStrength = Math.max(0, Math.min(100, rc.constraintStrength))
+
+  return {
+    recommendTopN,
+    templateRecommendTopN,
+    defaultStylePresetId,
+    templateImportStrategy,
+    defaultRenderConfig: { scenario, aspectRatio, styleStrength, detailStrength, constraintStrength },
+  }
+}
+
+export const textToImageSettingsRepo = {
+  storageKey: 'text_to_image_settings',
+  read(): TextToImageSettings {
+    try {
+      const raw = JSON.parse(localStorage.getItem(this.storageKey) || 'null')
+      return normalizeTextToImageSettings(raw)
+    } catch {
+      return defaultTextToImageSettings()
+    }
+  },
+  write(settings: TextToImageSettings) {
+    const next = normalizeTextToImageSettings(settings)
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify(next))
+    } catch {
+      /* ignore */
+    }
+  },
+  reset() {
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify(defaultTextToImageSettings()))
+    } catch {
+      /* ignore */
+    }
+  },
 }
 
 export const forgeRuleRepo = {

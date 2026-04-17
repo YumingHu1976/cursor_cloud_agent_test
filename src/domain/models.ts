@@ -1,5 +1,143 @@
 export type ISODateString = string
 
+export type RenderScenario = 'portrait' | 'landscape' | 'product' | 'general'
+
+export type RenderConfig = {
+  scenario: RenderScenario
+  /** 例如：1:1 / 3:4 / 4:3 / 16:9 */
+  aspectRatio: string
+  /** 风格强度（0-100 的抽象刻度，便于 UI） */
+  styleStrength: number
+  /** 细节强度（0-100） */
+  detailStrength: number
+  /** 结构/约束强度（0-100） */
+  constraintStrength: number
+  /** 可选：建议负面词（可为空） */
+  negative?: string[]
+}
+
+export type JimengParams = {
+  aspect_ratio: string
+  style_strength: '强' | '中' | '弱'
+  detail_level: '高' | '中' | '低'
+  quality: '高清' | '标准'
+  negative_prompt?: string
+}
+
+/**
+ * 文生图 Prompt 固定 7 维（不允许动态扩展）
+ */
+export type TextToImagePromptDimension =
+  | 'style'
+  | 'perspective'
+  | 'subject'
+  | 'background'
+  | 'details'
+  | 'lighting'
+  | 'quality'
+
+export type PromptDimensionTermSource = 'manual' | 'ai_split' | 'ai_generate' | 'ai_enhance'
+
+/**
+ * prompt.dimension.term（提示词库）
+ */
+export type PromptDimensionTerm = {
+  id: string
+  name: string
+  dimension: TextToImagePromptDimension
+  weight: number
+  usage_count: number
+  source: PromptDimensionTermSource
+  active: boolean
+  /** 拼接页「一键补全」等流程生成的新词条标记 */
+  is_ai_generated?: boolean
+  /** 风格锁定注入/补全的词条标记（可选，不强依赖） */
+  is_style_locked?: boolean
+  created_at: ISODateString
+  updated_at: ISODateString
+}
+
+/**
+ * prompt.dimension.record（一次拆解记录）
+ */
+export type PromptDimensionRecord = {
+  id: string
+  original_prompt: string
+  style_text: string
+  perspective_text: string
+  subject_text: string
+  background_text: string
+  details_text: string
+  lighting_text: string
+  quality_text: string
+  created_at: ISODateString
+  updated_at: ISODateString
+}
+
+/**
+ * prompt.dimension.relation（提示词关联关系 / 共现统计）
+ * - term_a_id / term_b_id：无向边（存储时保证 term_a_id < term_b_id）
+ */
+export type PromptDimensionRelation = {
+  id: string
+  term_a_id: string
+  term_b_id: string
+  co_occurrence: number
+  updated_at: ISODateString
+}
+
+export type RenderSnapshot = {
+  id: string
+  created_at: ISODateString
+  updated_at: ISODateString
+
+  // 最终结果
+  prompt: string
+
+  // 通用参数
+  config: RenderConfig
+
+  // 引擎适配参数（即梦中文参数）
+  engine_params: JimengParams
+
+  // 恢复上下文
+  selected_term_ids: string[]
+  style_preset_id?: string | null
+
+  // 结果归类
+  scene_type?: RenderScenario
+
+  // 可选备注
+  note?: string
+
+  is_favorite?: boolean
+  tags?: string[]
+
+  last_edited_at?: ISODateString | null
+  parent_snapshot_id?: string | null
+
+  is_template?: boolean
+}
+
+export type TextToImageSettings = {
+  recommendTopN: number
+  templateRecommendTopN: number
+
+  /** 默认风格锁定：null 表示不默认锁定 */
+  defaultStylePresetId: string | null
+
+  templateImportStrategy: 'skip' | 'keep_newer' | 'overwrite'
+
+  /** 一键成图默认偏好（仅作为默认值，不强制覆盖显式判断结果） */
+  defaultRenderConfig: {
+    scenario: RenderScenario
+    aspectRatio: string
+    styleStrength: number
+    detailStrength: number
+    constraintStrength: number
+  }
+}
+
 export type AgentProfile = {
   id: string
   name: string
