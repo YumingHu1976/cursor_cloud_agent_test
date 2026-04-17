@@ -1,11 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PromptDimensionTerm, TextToImagePromptDimension } from '../domain/models'
 import { LibraryContextSummary } from '../components/LibraryContextSummary'
-import { promptDimensionTermRepo, TEXT_TO_IMAGE_DIMENSIONS, normalizePromptTermName, promptTermScore } from '../storage/repos'
+import {
+  promptDimensionTermRepo,
+  TEXT_TO_IMAGE_DIMENSIONS,
+  normalizePromptTermName,
+  promptTermScore,
+  updatePromptDimensionTerm,
+  batchMovePromptDimensionTerms,
+} from '../storage/repos'
 import { useLocalStorageJsonState } from '../storage/useLocalStorageJsonState'
-import { textToImageDimensionLabel } from '../services/textToImage/dimensions'
+import { textToImageDimensionLabel, DIMENSION_LABEL_MAP } from '../services/textToImage/dimensions'
 
 type ViewMode = 'tree' | 'kanban'
+
+function isSubjectDetailsCross(a: TextToImagePromptDimension, b: TextToImagePromptDimension) {
+  return (a === 'subject' && b === 'details') || (a === 'details' && b === 'subject')
+}
 
 export function TextToImageTermsPage(props: { onBackToForge: () => void }) {
   const [items, setItems] = useLocalStorageJsonState<PromptDimensionTerm[]>(
@@ -31,6 +42,12 @@ export function TextToImageTermsPage(props: { onBackToForge: () => void }) {
   const [q, setQ] = useState('')
   const [viewMode, setViewMode] = useState<ViewMode>('tree')
 
+  const [selectedTermIds, setSelectedTermIds] = useState<string[]>([])
+  const [singleReclassifyId, setSingleReclassifyId] = useState<string | null>(null)
+  const [singleTargetDim, setSingleTargetDim] = useState<TextToImagePromptDimension>('details')
+  const [batchReclassOpen, setBatchReclassOpen] = useState(false)
+  const [batchTargetDim, setBatchTargetDim] = useState<TextToImagePromptDimension>('details')
+
   const filtered = useMemo(() => {
     const qq = q.trim().toLowerCase()
     return normalizedItems
@@ -43,6 +60,62 @@ export function TextToImageTermsPage(props: { onBackToForge: () => void }) {
           a.name.localeCompare(b.name),
       )
   }, [normalizedItems, dimension, q])
+
+  useEffect(() => {
+    if (!singleReclassifyId) return
+    const t = normalizedItems.find((x) => x.id === singleReclassifyId)
+    if (!t) {
+      setSingleReclassifyId(null)
+      return
+    }
+    const firstOther = TEXT_TO_IMAGE_DIMENSIONS.find((d) => d !== t.dimension)
+    setSingleTargetDim(firstOther ?? 'details')
+  }, [singleReclassifyId, normalizedItems])
+
+  const toggleSelectTerm = (id: string) => {
+    setSelectedTermIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
+  const clearSelection = () => setSelectedTermIds([])
+
+  const selectAllFiltered = () => setSelectedTermIds(filtered.map((t) => t.id))
+
+  const applySingleReclassify = () => {
+    if (!singleReclassifyId) return
+    const t = normalizedItems.find((x) => x.id === singleReclassifyId)
+    if (!t) {
+      setSingleReclassifyId(null)
+      return
+    }
+    if (t.dimension === singleTargetDim) {
+      setSingleReclassifyId(null)
+      return
+    }
+    const fromL = DIMENSION_LABEL_MAP[t.dimension]
+    const toL = DIMENSION_LABEL_MAP[singleTargetDim]
+    let msg = `确认将「${t.name || '（空）'}」从【${fromL}】改为【${toL}】吗？`
+    if (isSubjectDetailsCross(t.dimension, singleTargetDim)) {
+      msg += '\n\n此操作会影响后续推荐与恢复归类。'
+    }
+    if (!window.confirm(msg)) return
+    setItems((prev) => updatePromptDimensionTerm(prev, singleReclassifyId, { dimension: singleTargetDim }))
+    setSingleReclassifyId(null)
+  }
+
+  const applyBatchReclassify = () => {
+    const ids = selectedTermIds
+    const n = ids.length
+    if (!n) return
+    const toL = DIMENSION_LABEL_MAP[batchTargetDim]
+    const picked = normalizedItems.filter((x) => ids.includes(x.id))
+    const cross = picked.some((t) => isSubjectDetailsCross(t.dimension, batchTargetDim))
+    let msg = `确认将选中的 ${n} 条提示词改为【${toL}】吗？`
+    if (cross) msg += '\n\n此操作会影响后续推荐与恢复归类。'
+    if (!window.confirm(msg)) return
+    setItems((prev) => batchMovePromptDimensionTerms(prev, ids, batchTargetDim))
+    setBatchReclassOpen(false)
+    clearSelection()
+  }
 
   const [editingId, setEditingId] = useState<string | null>(null)
   const guardNewEditorIdRef = useRef<string | null>(null)
@@ -77,6 +150,8 @@ export function TextToImageTermsPage(props: { onBackToForge: () => void }) {
   const remove = (id: string) => {
     setItems((prev) => prev.filter((x) => x.id !== id))
     if (editingId === id) setEditingId(null)
+    setSelectedTermIds((prev) => prev.filter((x) => x !== id))
+    if (singleReclassifyId === id) setSingleReclassifyId(null)
   }
 
   return (
@@ -160,38 +235,163 @@ export function TextToImageTermsPage(props: { onBackToForge: () => void }) {
               kanban
             </button>
           </div>
+          {filtered.length > 0 && (
+            <button
+              type="button"
+              onClick={selectAllFiltered}
+              className="rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-white/80 hover:bg-white/10"
+            >
+              全选当前结果
+            </button>
+          )}
         </div>
       </section>
+
+      {selectedTermIds.length > 0 && (
+        <section className="rounded-xl border border-amber-400/25 bg-amber-400/5 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="text-sm text-white/90">
+              已选 <span className="font-semibold text-white">{selectedTermIds.length}</span> 条
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {!batchReclassOpen ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setBatchReclassOpen(true)}
+                    className="rounded-md border border-white/15 bg-white/10 px-3 py-1.5 text-sm text-white hover:bg-white/15"
+                  >
+                    批量改维度
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearSelection}
+                    className="rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-white/80 hover:bg-white/10"
+                  >
+                    清空选择
+                  </button>
+                </>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="text-white/70">目标维度</span>
+                  <select
+                    value={batchTargetDim}
+                    onChange={(e) => setBatchTargetDim(e.target.value as TextToImagePromptDimension)}
+                    className="rounded-md border border-white/10 bg-black/30 px-2 py-1.5 text-sm text-white outline-none"
+                  >
+                    {TEXT_TO_IMAGE_DIMENSIONS.map((d) => (
+                      <option key={d} value={d}>
+                        {DIMENSION_LABEL_MAP[d]}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={applyBatchReclassify}
+                    className="rounded-md border border-emerald-400/30 bg-emerald-500/15 px-3 py-1.5 text-sm text-emerald-100 hover:bg-emerald-500/25"
+                  >
+                    确认批量修改
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBatchReclassOpen(false)}
+                    className="rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-white/80 hover:bg-white/10"
+                  >
+                    取消
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       {viewMode === 'kanban' && (
         <section className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
           {filtered.map((t) => (
-            <button
+            <div
               key={t.id}
-              type="button"
-              onClick={() => setEditingId(t.id)}
               className="rounded-xl border border-white/10 bg-black/20 p-4 text-left hover:border-white/20"
-              title="点击进入编辑"
             >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-semibold">
-                    {t.name || '(空)'}
+              <div className="flex items-start gap-2">
+                <label className="mt-0.5 flex shrink-0 cursor-pointer items-center">
+                  <input
+                    type="checkbox"
+                    checked={selectedTermIds.includes(t.id)}
+                    onChange={() => toggleSelectTerm(t.id)}
+                    className="h-4 w-4"
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setEditingId(t.id)}
+                  className="min-w-0 flex-1 text-left"
+                  title="点击进入编辑"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold">{t.name || '(空)'}</div>
+                      <div className="mt-1 truncate text-xs text-white/60">
+                        当前维度：{DIMENSION_LABEL_MAP[t.dimension]}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-[11px] text-white/55">{t.active ? '启用' : '停用'}</div>
                   </div>
-                  <div className="mt-1 truncate text-xs text-white/60">
-                    {textToImageDimensionLabel(t.dimension)}
+                  <div className="mt-3 grid grid-cols-3 gap-2 text-[11px] text-white/60">
+                    <div>权重：{t.weight}</div>
+                    <div>使用：{t.usage_count}</div>
+                    <div className="truncate">来源：{t.source}</div>
+                  </div>
+                </button>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSingleReclassifyId((cur) => (cur === t.id ? null : t.id))}
+                  className="rounded-md border border-white/10 bg-white/5 px-2 py-1 text-xs text-white/85 hover:bg-white/10"
+                >
+                  改维度
+                </button>
+              </div>
+              {singleReclassifyId === t.id && (
+                <div className="mt-3 space-y-2 rounded-lg border border-white/10 bg-black/30 p-3 text-xs">
+                  <div className="text-white/75">
+                    当前维度：<span className="text-white">{DIMENSION_LABEL_MAP[t.dimension]}</span>
+                  </div>
+                  <label className="flex flex-wrap items-center gap-2 text-white/75">
+                    <span>目标维度</span>
+                    <select
+                      value={singleTargetDim}
+                      onChange={(e) => setSingleTargetDim(e.target.value as TextToImagePromptDimension)}
+                      className="rounded-md border border-white/10 bg-black/40 px-2 py-1 text-sm text-white outline-none"
+                    >
+                      {TEXT_TO_IMAGE_DIMENSIONS.map((d) => (
+                        <option key={d} value={d}>
+                          {DIMENSION_LABEL_MAP[d]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={applySingleReclassify}
+                      className="rounded-md border border-emerald-400/30 bg-emerald-500/15 px-2 py-1 text-emerald-100 hover:bg-emerald-500/25"
+                    >
+                      确认归类
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSingleReclassifyId(null)}
+                      className="rounded-md border border-white/10 bg-white/5 px-2 py-1 text-white/80 hover:bg-white/10"
+                    >
+                      取消
+                    </button>
                   </div>
                 </div>
-                <div className="shrink-0 text-[11px] text-white/55">
-                  {t.active ? '启用' : '停用'}
-                </div>
-              </div>
-              <div className="mt-3 grid grid-cols-3 gap-2 text-[11px] text-white/60">
-                <div>权重：{t.weight}</div>
-                <div>使用：{t.usage_count}</div>
-                <div className="truncate">来源：{t.source}</div>
-              </div>
-            </button>
+              )}
+            </div>
           ))}
           {filtered.length === 0 && (
             <div className="rounded-xl border border-dashed border-white/10 bg-black/20 p-6 text-sm text-white/60 md:col-span-2 lg:col-span-3">
@@ -214,13 +414,29 @@ export function TextToImageTermsPage(props: { onBackToForge: () => void }) {
               {filtered.map((t) => (
                 <div key={t.id} className="rounded-lg border border-white/10 bg-black/20 p-3">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
+                    <label className="mt-0.5 flex shrink-0 cursor-pointer items-center">
+                      <input
+                        type="checkbox"
+                        checked={selectedTermIds.includes(t.id)}
+                        onChange={() => toggleSelectTerm(t.id)}
+                        className="h-4 w-4"
+                      />
+                    </label>
+                    <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-semibold">{t.name || '(空)'}</div>
                       <div className="mt-0.5 truncate text-xs text-white/60">
-                        {textToImageDimensionLabel(t.dimension)} · weight {t.weight} · usage {t.usage_count} · {t.active ? 'active' : 'inactive'} · {t.source}
+                        当前维度：{DIMENSION_LABEL_MAP[t.dimension]} · weight {t.weight} · usage {t.usage_count} ·{' '}
+                        {t.active ? 'active' : 'inactive'} · {t.source}
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2 text-xs">
+                    <div className="flex shrink-0 flex-col items-end gap-2 text-xs sm:flex-row sm:items-center">
+                      <button
+                        type="button"
+                        onClick={() => setSingleReclassifyId((cur) => (cur === t.id ? null : t.id))}
+                        className="rounded-md border border-white/10 bg-white/5 px-2 py-1 text-white/80 hover:bg-white/10"
+                      >
+                        改维度
+                      </button>
                       <button
                         type="button"
                         onClick={() => setEditingId(t.id)}
@@ -237,6 +453,43 @@ export function TextToImageTermsPage(props: { onBackToForge: () => void }) {
                       </button>
                     </div>
                   </div>
+                  {singleReclassifyId === t.id && (
+                    <div className="mt-3 space-y-2 rounded-md border border-white/10 bg-black/30 p-3 text-xs">
+                      <div className="text-white/75">
+                        当前维度：<span className="text-white">{DIMENSION_LABEL_MAP[t.dimension]}</span>
+                      </div>
+                      <label className="flex flex-wrap items-center gap-2 text-white/75">
+                        <span>目标维度</span>
+                        <select
+                          value={singleTargetDim}
+                          onChange={(e) => setSingleTargetDim(e.target.value as TextToImagePromptDimension)}
+                          className="rounded-md border border-white/10 bg-black/40 px-2 py-1 text-sm text-white outline-none"
+                        >
+                          {TEXT_TO_IMAGE_DIMENSIONS.map((d) => (
+                            <option key={d} value={d}>
+                              {DIMENSION_LABEL_MAP[d]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={applySingleReclassify}
+                          className="rounded-md border border-emerald-400/30 bg-emerald-500/15 px-2 py-1 text-emerald-100 hover:bg-emerald-500/25"
+                        >
+                          确认归类
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSingleReclassifyId(null)}
+                          className="rounded-md border border-white/10 bg-white/5 px-2 py-1 text-white/80 hover:bg-white/10"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

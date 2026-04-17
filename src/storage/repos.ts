@@ -267,6 +267,49 @@ export const promptDimensionTermRepo = {
   },
 }
 
+/**
+ * 在内存列表中更新单条提示词维度（人工纠偏）。
+ * - 仅当 dimension 实际变化时更新 updated_at
+ * - 不改动 id / weight / usage_count / source 等字段
+ */
+export function updatePromptDimensionTerm(
+  list: unknown,
+  id: string,
+  patch: Partial<Pick<PromptDimensionTerm, 'dimension'>>,
+): PromptDimensionTerm[] {
+  const terms = promptDimensionTermRepo.normalizeList(list)
+  const tid = String(id || '').trim()
+  const dim = patch.dimension
+  if (!tid || !dim || !TEXT_TO_IMAGE_DIMENSIONS.includes(dim)) return terms
+  const now = nowIso()
+  return terms.map((t) => {
+    if (t.id !== tid) return t
+    if (t.dimension === dim) return t
+    return { ...t, dimension: dim, updated_at: now }
+  })
+}
+
+/**
+ * 批量将选中 id 的词条移动到目标维度（人工纠偏）。
+ * - 仅当 dimension 实际变化时更新 updated_at
+ */
+export function batchMovePromptDimensionTerms(
+  list: unknown,
+  ids: string[],
+  targetDimension: TextToImagePromptDimension,
+): PromptDimensionTerm[] {
+  const terms = promptDimensionTermRepo.normalizeList(list)
+  if (!TEXT_TO_IMAGE_DIMENSIONS.includes(targetDimension)) return terms
+  const idSet = new Set((Array.isArray(ids) ? ids : []).map((x) => String(x || '').trim()).filter(Boolean))
+  if (!idSet.size) return terms
+  const now = nowIso()
+  return terms.map((t) => {
+    if (!idSet.has(t.id)) return t
+    if (t.dimension === targetDimension) return t
+    return { ...t, dimension: targetDimension, updated_at: now }
+  })
+}
+
 // =============================================================================
 // text_to_image 迁移：subject 语义净化（v2）
 // - 将错误 subject（外观/表情/穿搭等）迁移到 details
